@@ -6,6 +6,7 @@
 
 #include "barney/native/Context.h"
 #include "barney/native/render/Ray.h"
+#include "barney/native/render/HitIDs.h"
 
 namespace BARNEY_NS {
   namespace native {
@@ -15,12 +16,18 @@ namespace BARNEY_NS {
     struct MPIAll2all : public GlobalTraceImpl
     {
       struct PLD {
-        struct {
+        struct Buffers {
           RayOnly *raysOnly = 0;
           HitOnly *hitsOnly = 0;
+          /*! hit IDs (and ID-pass depth) of the rays we traced (send)
+              or that peers traced for our rays (recv); only used if
+              trace was asked to produce hit IDs. note that
+              send.hitIDs is also what the local trace writes into */
+          HitIDs  *hitIDs   = 0;
         } send, recv;
         Ray *stagedRayQueue = 0;
         Ray *savedOriginalRayQueue;
+        HitIDs *savedOriginalHitIDs;
         int  savedOriginalRayCount;
         int currentSize = 0;
         struct {
@@ -54,11 +61,17 @@ namespace BARNEY_NS {
 
       // step 4: send all traced hits back to devices that originally
       // sent the rays, and correspondingly receive those from others
-      void sendAndReceiveHits();
+      void sendAndReceiveHits(bool needHitIDs);
+
+      /*! helper for sendAndReceiveHits: exchanges one kind of
+          per-ray hit data (HitOnly, or HitIDs), using the given
+          send/recv buffers of each PLD */
+      template<typename T>
+      void exchangeHitData(T *PLD::Buffers::*buffer);
 
       // step 5: merge all the received hits back with the rays that
       // spawend them, and write them into local ray queue.
-      void mergeReceivedHitsWithOriginalRays();
+      void mergeReceivedHitsWithOriginalRays(bool needHitIDs);
 
       // maintenance: make sure that our own queus are big enough for
       // whatever ray queues barney local uses.

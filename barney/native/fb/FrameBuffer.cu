@@ -49,6 +49,11 @@ namespace BARNEY_NS {
       return channels & (BN_FB_PRIMID|BN_FB_INSTID|BN_FB_OBJID|BN_FB_MOTION);
     }
 
+    bool FrameBuffer::needDepth() const
+    {
+      return channels & BN_FB_DEPTH;
+    }
+
     bool FrameBuffer::set1i(const std::string &member, const int &value)
     {
       if (member == "showCrosshairs") {
