@@ -133,7 +133,13 @@ namespace BARNEY_NS {
       box3f bounds;
       InstanceGroup::InstanceRecord inst = instances[tid];
       bounds = (const box3f&)inst.group.bvhNodes[0].bounds;
-      instBounds[tid] = xfmBounds(inst.objectToWorldXfm,bounds);
+      // an empty group (e.g., all-empty meshes) has empty bounds;
+      // keep those empty rather than transforming inf's into NaN's,
+      // so the builder drops this instance.
+      instBounds[tid]
+        = bounds.empty()
+        ? box3f()
+        : xfmBounds(inst.objectToWorldXfm,bounds);
     }
 
     void InstanceGroup::setTransforms(const std::vector<affine3f> &newXfms)
@@ -258,6 +264,42 @@ namespace BARNEY_NS {
     }
     
     
+    /*! number of triangles a given triangles geom will contribute to
+        its group; zero for geoms that lack vertices or indices */
+    static int numUsableTriangles(TrianglesGeom *geom)
+    {
+      if (!geom) return 0;
+      if (!geom->vertices || geom->numVertices <= 0) return 0;
+      if (!geom->indices  || geom->numIndices  <= 0) return 0;
+      return geom->numIndices;
+    }
+
+    /*! creates a (device-side) BVH that contains no primitives, for
+        groups without any (usable) prims. Traversal does not
+        bounds-test the root of a BLAS, so this is a root inner node
+        with two empty-bounds leaf children that no ray will ever
+        enter. */
+    static cuBQL::bvh3f::Node *createEmptyBVH()
+    {
+      using Node = cuBQL::bvh3f::Node;
+      Node h_nodes[3];
+      for (int i=0;i<3;i++) {
+        h_nodes[i].bounds.set_empty();
+        h_nodes[i].admin.offsetAndCountBits = 0;
+      }
+      h_nodes[0].admin.offset = 1;
+      h_nodes[0].admin.count  = 0;
+      for (int i=1;i<3;i++) {
+        h_nodes[i].admin.offset = 0;
+        h_nodes[i].admin.count  = 1;
+      }
+      Node *d_nodes = 0;
+      BARNEY_CUDA_CALL(Malloc((void **)&d_nodes,sizeof(h_nodes)));
+      BARNEY_CUDA_CALL(Memcpy(d_nodes,h_nodes,sizeof(h_nodes),
+                              cudaMemcpyDefault));
+      return d_nodes;
+    }
+    
     void TrianglesGeomGroup::buildAccel() 
     {
       BARNEY_CUDA_SYNC_CHECK();
@@ -286,10 +328,16 @@ namespace BARNEY_NS {
           = (Geom::SBTHeader *)sbtPointer;
         header->ah = ((TrianglesGeomType*)geom->gt)->ah;
         header->ch = ((TrianglesGeomType*)geom->gt)->ch;
-        header->triangles.vertices = (const vec3f*)geom->vertices->getDD();
-        header->triangles.indices  = (const vec3i*)geom->indices->getDD();
-        assert(header->triangles.vertices);
-        assert(header->triangles.indices);
+        // geoms without vertices or indices are allowed; they simply
+        // won't contribute any prims (see numUsableTriangles())
+        header->triangles.vertices
+          = numUsableTriangles(geom)
+          ? (const vec3f*)geom->vertices->getDD()
+          : nullptr;
+        header->triangles.indices
+          = numUsableTriangles(geom)
+          ? (const vec3i*)geom->indices->getDD()
+          : nullptr;
         memcpy(sbtPointer+sizeof(Geom::SBTHeader),
                geom->data.data(),geom->data.size());
         sbtPointer += sbtEntrySize;
@@ -304,10 +352,20 @@ namespace BARNEY_NS {
       numPrims = 0;
       for (int i=0;i<geoms.size();i++) {
         TrianglesGeom *geom = (TrianglesGeom *)geoms[i];
-        assert(geom->numIndices);
-        numPrims += geom->numIndices;
+        numPrims += numUsableTriangles(geom);
       }
-      if (prims) BARNEY_CUDA_CALL(Free(prims));
+      if (prims) { BARNEY_CUDA_CALL(Free(prims)); prims = 0; }
+      if (this->bvhNodes) {
+        BARNEY_CUDA_CALL(Free(this->bvhNodes));
+        this->bvhNodes = 0;
+      }
+      if (numPrims == 0) {
+        // nothing to build a bvh over (no geoms, or only empty
+        // ones) - store a bvh that no ray will ever hit, and done.
+        this->bvhNodes = createEmptyBVH();
+        device->sync();
+        return;
+      }
       BARNEY_CUDA_CALL(Malloc((void**)&prims,numPrims*sizeof(Prim)));
 
       BARNEY_CUDA_SYNC_CHECK();
@@ -317,7 +375,8 @@ namespace BARNEY_NS {
       size_t ofs = 0;
       for (int i=0;i<geoms.size();i++) {
         TrianglesGeom *geom = (TrianglesGeom *)geoms[i];
-        int count = geom->numIndices;
+        int count = numUsableTriangles(geom);
+        if (count == 0) continue;
         writePrims<<<divRoundUp(count,1024),1024,0,device->stream>>>
           (prims+ofs,i,count);
         ofs += count;
@@ -424,6 +483,14 @@ namespace BARNEY_NS {
 
 
 
+    /*! number of prims a given user geom will contribute to its
+        group; zero for null or empty geoms */
+    static int numUsablePrims(UserGeom *geom)
+    {
+      if (!geom || geom->primCount <= 0) return 0;
+      return geom->primCount;
+    }
+
     void UserGeomGroup::buildAccel() 
     {
       SetActiveGPU forDuration(device);
@@ -467,10 +534,21 @@ namespace BARNEY_NS {
       numPrims = 0;
       for (int i=0;i<geoms.size();i++) {
         UserGeom *geom = (UserGeom *)geoms[i];
-        numPrims += geom->primCount;
+        numPrims += numUsablePrims(geom);
       }
       
-      if (prims) BARNEY_CUDA_CALL(Free(prims));
+      if (prims) { BARNEY_CUDA_CALL(Free(prims)); prims = 0; }
+      if (this->bvhNodes) {
+        BARNEY_CUDA_CALL(Free(this->bvhNodes));
+        this->bvhNodes = 0;
+      }
+      if (numPrims == 0) {
+        // nothing to build a bvh over (no geoms, or only empty
+        // ones) - store a bvh that no ray will ever hit, and done.
+        this->bvhNodes = createEmptyBVH();
+        device->sync();
+        return;
+      }
       BARNEY_CUDA_CALL(Malloc((void**)&prims,numPrims*sizeof(Prim)));
 
       // ------------------------------------------------------------------
@@ -482,8 +560,8 @@ namespace BARNEY_NS {
       size_t ofs = 0;
       for (int i=0;i<geoms.size();i++) {
         UserGeom *geom = (UserGeom *)geoms[i];
-        int count = geom->primCount;
-        if (!count) continue;
+        int count = numUsablePrims(geom);
+        if (count == 0) continue;
 
         writePrims<<<divRoundUp(count,1024),1024,0,device->stream>>>
           (prims+ofs,i,count);
