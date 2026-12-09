@@ -82,7 +82,14 @@ namespace BARNEY_NS {
       int pixelID = ci.getThreadIdx().x;
       int tileID  = ci.getBlockIdx().x;
 
-      vec4f color = vec4f(localTiles[tileID].accum[pixelID])*accumScale;
+      vec4f color = vec4f(localTiles[tileID].accum[pixelID]);
+#if DO_AUX_CHANNELS_ONLY_ON_FIRST_FRAME
+      // if we only do alpha on frist frame this value is NOT
+      // accumulated, so only scale rgb values
+      (vec3f&)color *= accumScale;
+#else
+      color *= accumScale;
+#endif
       vec4f org = color;
       float scale = reduce_max((const vec3f&)color);
       (vec3f&)color *= 1.f/scale;
