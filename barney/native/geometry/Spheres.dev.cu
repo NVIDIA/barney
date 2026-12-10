@@ -293,7 +293,10 @@ namespace BARNEY_NS {
           float depth  = hit_t;
           int   instID = ti.getInstanceID();
         
-          const int rayID = ti.getLaunchIndex().x;
+          const int rayID
+            = ti.getLaunchIndex().x
+            + ti.getLaunchDims().x
+            * ti.getLaunchIndex().y;
           if (depth < globals.hitIDs[rayID].depth) {
             globals.hitIDs[rayID].primID = primID;
             globals.hitIDs[rayID].instID
