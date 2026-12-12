@@ -27,6 +27,8 @@ namespace BARNEY_NS {
       int      numVolumeBounces;
     };
 
+    /*! what the all2all and two-stage modes send to the other ranks
+        to trace: everything of a Ray that trace reads */
     struct RayOnly {
       vec3f    org;
       vec3f    dir;
@@ -37,6 +39,11 @@ namespace BARNEY_NS {
         uint32_t dbg        : 1;
         uint32_t crosshair  : 1;
       };
+      /*! volumes and other stochastic geometry draw their random
+          numbers from it; without it, the rays traced for other ranks
+          share whatever seed was in the staging queue. Last, so its
+          8-byte alignment adds no padding (40 bytes, not 48) */
+      RNGSeed  rngSeed;
     };
 
     struct HitOnly {

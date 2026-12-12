@@ -24,9 +24,11 @@ namespace BARNEY_NS {
       rayOnly[tid].org = rayQueue[tid].org;
       rayOnly[tid].dir = rayQueue[tid].dir;
       rayOnly[tid].tMax = rayQueue[tid].tMax;
+      rayOnly[tid].rngSeed = rayQueue[tid].rngSeed;
       rayOnly[tid].isInMedium = rayQueue[tid].isInMedium;
       rayOnly[tid].isShadowRay = rayQueue[tid].isShadowRay;
       rayOnly[tid].dbg = rayQueue[tid]._dbg;
+      rayOnly[tid].crosshair = rayQueue[tid].crosshair;
 #endif
     }
 
@@ -68,9 +70,11 @@ namespace BARNEY_NS {
       rayQueue[tid].org = rayOnly[tid].org;
       rayQueue[tid].dir = rayOnly[tid].dir;
       rayQueue[tid].tMax = rayOnly[tid].tMax;
+      rayQueue[tid].rngSeed = rayOnly[tid].rngSeed;
       rayQueue[tid].isInMedium = rayOnly[tid].isInMedium;
       rayQueue[tid].isShadowRay = rayOnly[tid].isShadowRay;
       rayQueue[tid]._dbg = rayOnly[tid].dbg;
+      rayQueue[tid].crosshair = rayOnly[tid].crosshair;
       rayQueue[tid].bsdfType = PackedBSDF::INVALID;
 #endif
     }
