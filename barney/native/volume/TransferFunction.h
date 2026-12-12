@@ -77,12 +77,13 @@ namespace BARNEY_NS {
 
       // if (dbg) printf("rel %f\n",f);
     
-      int idx = clamp(int(f),0,numValues-2);
+      // (there may be only a single value)
+      int idx = max(0,min(int(f),numValues-2));
       f -= idx;
 
                     
       vec4f v0 = rtc::load(values[idx]);
-      vec4f v1 = rtc::load(values[idx+1]);
+      vec4f v1 = rtc::load(values[min(idx+1,numValues-1)]);
       vec4f r = (1.f-f)*v0 + f*v1;
       r.w *= baseDensity;
       return r;
@@ -102,13 +103,16 @@ namespace BARNEY_NS {
       f_hi = clamp(f_hi,0.f,1.f);
       f_lo *= (numValues-1);
       f_hi *= (numValues-1);
-      int idx0_lo = clamp(int(f_lo),0,numValues-2);
-      int idx0_hi = clamp(int(f_hi),0,numValues-2);
+      // (there may be only a single value)
+      int idx0_lo = max(0,min(int(f_lo),numValues-2));
+      int idx0_hi = max(0,min(int(f_hi),numValues-2));
+      int idx1_lo = min(idx0_lo+1,numValues-1);
+      int idx1_hi = min(idx0_hi+1,numValues-1);
       f_lo -= idx0_lo;
       f_hi -= idx0_hi;
 
-      float lerp_lo = (1.f-f_lo)*values[idx0_lo].w + f_lo*values[idx0_lo+1].w;
-      float lerp_hi = (1.f-f_hi)*values[idx0_hi].w + f_hi*values[idx0_hi+1].w;
+      float lerp_lo = (1.f-f_lo)*values[idx0_lo].w + f_lo*values[idx1_lo].w;
+      float lerp_hi = (1.f-f_hi)*values[idx0_hi].w + f_hi*values[idx1_hi].w;
     
       float m = 0.f;
       m = max(m,lerp_lo);
