@@ -745,6 +745,13 @@ namespace BARNEY_NS {
   {
     return rtc::physicalDeviceCount();
   }
+
+  BARNEY_API
+  const char *bnUnusableReason()
+  {
+    static const std::string reason = rtc::unusableReason();
+    return reason.empty() ? nullptr : reason.c_str();
+  }
   
   BARNEY_API
   void bnAccumReset(BNFrameBuffer fb)

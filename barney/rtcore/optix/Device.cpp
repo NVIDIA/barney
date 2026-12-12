@@ -8,6 +8,7 @@
 #include "rtcore/optix/Geom.h"
 #include "rtcore/optix/Group.h"
 #include <owl/InstanceGroup.h>
+#include <owl/CUDADriver.h>
 #include <optix.h>
 #include <optix_function_table.h>
 #include <optix_stubs.h>
@@ -20,13 +21,82 @@ namespace BARNEY_NS {
       /* iw - this isn't entirely correct - there are some machines
          that do have working CUDA, but still do not have optix
          support in the driver, in which case you cannot actually use
-         all cuda devices for optix. We _should_ be checking for this
-         here by trying to do optixInit() on each device, but for now
-         let's assume that optix is support, and if not, the user
-         can/will manually select `barney_cuda` as anari device */
+         all cuda devices for optix. This does not check for that, see
+         unusableReason() */
       int count = 0;
       BARNEY_CUDA_CALL(GetDeviceCount(&count));
       return count;
+    }
+
+    /*! any of the embedded device programs; only used for its header */
+    extern "C" char traceRays_ptx[];
+
+    /*! checks if the driver can load PTX of the version our device
+        programs were compiled to (it cannot if it is older than the
+        CUDA version we were built with), by loading a module that has
+        only the header of one of those programs. Needs an active GPU */
+    static std::string ptxProblem()
+    {
+      // owl then overrides the PTX version, so ours doesn't matter
+      if (getenv("OWL_FAKE_PTX_VERSION")) return "";
+
+      const std::string ptx = traceRays_ptx;
+      const size_t lastDirective = ptx.find("\n.address_size");
+      if (lastDirective == ptx.npos) return "";
+      const std::string header
+        = ptx.substr(0,ptx.find('\n',lastDirective+1))+"\n";
+
+      CUmodule module = 0;
+      CUresult rc = owl::_cuModuleLoadDataEx(&module,header.c_str(),0,0,0);
+      if (rc == CUDA_SUCCESS) {
+        owl::_cuModuleUnload(module);
+        return "";
+      }
+      const char *name = 0;
+      owl::_cuGetErrorName(rc,&name);
+      return std::string("the NVIDIA driver cannot load barney's device "
+                         "programs, it may be too old (")
+        +(name?name:"unknown error")+")";
+    }
+
+    /*! does what creating a context would do first, but without owl:
+        that terminates the process if, eg, optixInit() fails */
+    std::string unusableReason()
+    {
+      int count = 0;
+      cudaError_t cudaRC = cudaGetDeviceCount(&count);
+      if (cudaRC != cudaSuccess)
+        return std::string("no usable CUDA device (")
+          +cudaGetErrorString(cudaRC)+")";
+      if (count < 1)
+        return "no CUDA device found";
+
+      OptixResult optixRC = optixInit();
+      if (optixRC != OPTIX_SUCCESS)
+        return std::string("could not initialize OptiX (")
+          +optixGetErrorName(optixRC)+")";
+
+      // only checks the first GPU, which is the one used by default
+      int previousGPU = 0;
+      cudaGetDevice(&previousGPU);
+      cudaRC = cudaSetDevice(0);
+      // (cudaSetDevice() only creates the CUDA context since CUDA 12)
+      if (cudaRC == cudaSuccess) cudaRC = cudaFree(0);
+      if (cudaRC != cudaSuccess)
+        return std::string("could not use CUDA device #0 (")
+          +cudaGetErrorString(cudaRC)+")";
+
+      std::string problem;
+      OptixDeviceContext optix = 0;
+      optixRC = optixDeviceContextCreate(/*current cuda context*/0,0,&optix);
+      if (optixRC == OPTIX_SUCCESS) {
+        optixDeviceContextDestroy(optix);
+        problem = ptxProblem();
+      } else
+        problem = std::string("could not create an OptiX device (")
+          +optixGetErrorName(optixRC)+")";
+      cudaSetDevice(previousGPU);
+      return problem;
     }
       
     

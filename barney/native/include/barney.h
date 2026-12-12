@@ -274,6 +274,13 @@ BNRenderer    bnRendererCreate(BNContext ctx,
 BARNEY_API
 int bnPhysicalDeviceCount();
 
+/*! checks if this backend can actually be used on this machine - even
+    if there are physical devices, the driver may for example not
+    support OptiX. Returns null if no problem was found, else a string
+    that describes the problem. The check is only done once. */
+BARNEY_API
+const char *bnUnusableReason();
+
 BARNEY_API
 void bnCommit(BNObject target);
               
