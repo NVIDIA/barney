@@ -20,8 +20,9 @@ namespace BARNEY_NS {
 
     struct EnvMapLight : public Light {
       typedef std::shared_ptr<EnvMapLight> SP;
-      EnvMapLight(Context *context,
-                  const DevGroup::SP &devices);
+      EnvMapLight(Device *device);
+      // Context *context,
+      //             const DevGroup::SP &devices);
       virtual ~EnvMapLight();
     
       struct DD {
@@ -41,11 +42,15 @@ namespace BARNEY_NS {
         rtc::TextureObject  texture = 0;
         vec2i               dims;
         float               scale;
+        /*! whether primary rays may see the env map; if not (or if the
+          renderer has an explicitly specified background) they see
+          the background. Illumination is not affected */
+        bool                visible = true;
         const float        *cdf_y = 0;
         const float        *allCDFs_x = 0;
       };
 
-      DD getDD(Device *device, const affine3f &xfm);
+      DD getDD(const affine3f &xfm);
 
       // ==================================================================
       std::string toString() const override { return "EnvMapLight"; }
@@ -54,6 +59,7 @@ namespace BARNEY_NS {
       /*! @{ parameter set/commit interface */
       void commit() override;
       bool set1f(const std::string &member, const float &value) override;
+      bool set1i(const std::string &member, const int &value) override;
       bool set2i(const std::string &member, const vec2i &value) override;
       bool set3f(const std::string &member, const vec3f &value) override;
       bool setObject(const std::string &member, const Object::SP &value) override;
@@ -63,20 +69,29 @@ namespace BARNEY_NS {
     private:
       void computeCDFs();
     public: // =========== PLD STUFF ===========
-      struct PLD {
+      // struct PLD {
+      //   rtc::Buffer  *cdf_y = 0;
+      //   rtc::Buffer  *allCDFs_x = 0;
+      
+      //   rtc::ComputeKernel2D *computeWeights_xy;
+      //   rtc::ComputeKernel1D *computeCDFs_doLine;
+      //   rtc::ComputeKernel1D *normalize_cdf_y;
+      // };
+
+      // PLD *getPLD(Device *);
+      // std::vector<PLD> perLogical;
+      struct {
         rtc::Buffer  *cdf_y = 0;
         rtc::Buffer  *allCDFs_x = 0;
-      };
-
-      PLD *getPLD(Device *);
-      std::vector<PLD> perLogical;
-    
+      } rtc;
+      
     public: // =========== parameters ===========
       struct {
         Texture::SP texture;
         vec3f       direction { 1.f, 0.f, 0.f };
         vec3f       up        { 0.f, 0.f, 1.f };
         float       scale = 1.f;
+        bool        visible = true;
       } params;
       Texture::SP texture;
 

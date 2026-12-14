@@ -10,6 +10,7 @@
 // std
 #include <cstring>
 
+#include "anari/Extensions.h"
 #include "generated_queries.h"
 
 namespace BARNEY_NS {
@@ -288,24 +289,11 @@ namespace BARNEY_NS {
           gpuIDs.push_back(dev->m_cudaDevice % numGPUs);
         }
       } else {
-        // first device did NOT have a cudadevice set - this means the
-        // app is NOT using explicit tethering (where it creates a
-        // (tethered) anari device for each gpu), which in turn means
-        // we're an independent device that didn't have any cuda gpu
-        // explicitly attached to it.... which means we could in theory
-        // use multiple GPU" << 
-        if (m_enable_multiGPU) {
-          std::cout << "#banari: no GPUs selected, but multi-gpu enabled"
-                    << " -> picking all " << numGPUs << " rtc devices"
-                    << std::endl;
-          for (int i=0;i<numGPUs;i++)
-            gpuIDs.push_back(i);
-        } else {
-          std::cout << "#banari: no GPUs selected, and multi-gpu disabled"
-                    << " -> picking gpu 0"
-                    << std::endl;
-          gpuIDs = {0};
-        }
+        // first device did NOT have a cudadevice set. each (tethered)
+        // anari device drives exactly one barney device (slot), so
+        // just assign gpus round-robin, one per tethered device.
+        for (int i=0;i<(int)state->tether->devices.size();i++)
+          gpuIDs.push_back(i % numGPUs);
       }
 
       std::vector<int> dgIDs;
@@ -360,8 +348,6 @@ namespace BARNEY_NS {
       m_cudaDevice = getParam<int>("cudaDevice", m_cudaDevice);
       m_dataGroupID = getParam<int>("dataGroupID", m_dataGroupID);
 
-      m_enable_multiGPU
-        = getParam<int>("enable_multiGPU",m_enable_multiGPU);
       if (m_cudaDevice != -2)
         std::cout << "#banari: found 'cudaDevice' = " << m_cudaDevice << std::endl;
 
@@ -411,7 +397,7 @@ namespace BARNEY_NS {
     {
       std::string_view prop = name;
       if (prop == "extension" && type == ANARI_STRING_LIST) {
-        helium::writeToVoidP(mem, query_extensions());
+        helium::writeToVoidP(mem, extensions());
         return 1;
       } else if (prop == "barney" && type == ANARI_BOOL) {
         helium::writeToVoidP(mem, true);
@@ -440,9 +426,20 @@ namespace BARNEY_NS {
       return ctx;
     }
 
+    std::vector<const char *> BarneyDevice::extensionList()
+    {
+      std::vector<const char *> list = commonExtensions();
+      if (backendIsCUDA) {
+        list.push_back("ANARI_NV_FRAME_BUFFERS_CUDA");
+        list.push_back("ANARI_BN_TETHERED_MULTI_GPU");
+      }
+      return list;
+    }
+
     const char **BarneyDevice::extensions() 
     {
-      return query_extensions();
+      static std::vector<const char *> list = nullTerminated(extensionList());
+      return list.data();
     }
     
     extern "C" barney::BarneyBaseDevice *                               

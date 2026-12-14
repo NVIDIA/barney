@@ -35,7 +35,7 @@ namespace BARNEY_NS {
         const float ra = self.radii[pidx.x];
         const float rb = self.radii[pidx.y];
         box3f aBox(pa-ra,pa+ra);
-        box3f bBox(pb-ra,pb+rb);
+        box3f bBox(pb-rb,pb+rb);
     
         bounds.lower = min(aBox.lower,bBox.lower);
         bounds.upper = max(aBox.upper,bBox.upper);
@@ -118,6 +118,11 @@ namespace BARNEY_NS {
           if (length2(oa * m3 - rd * m1) < (ra * ra * m3 * m3)) {
             float t = -m1 / m3;
             if (t > ray_tmin && t < hitData.t) {
+              // Cut-plane: reject hits on the invisible side; has to be
+              // before anything gets written to ray or hit IDs
+              if (OptixGlobals::hitOnInvisibleSide(globals, t, ti))
+                return;
+
               lerp_t = 0.f;
               vec3f N = normalize(-ba * inversesqrt(m0));
               vec3f P = (vec3f)ro+t*rd;
@@ -154,10 +159,6 @@ namespace BARNEY_NS {
                 }
               }
           
-              // Cut-plane: reject hits on the invisible side
-              if (OptixGlobals::hitOnInvisibleSide(globals, hitData.t, ti))
-                return;
-
               // .... and let optix know we did have a hit.
               ti.reportIntersection(hitData.t, 0);
               return;
@@ -168,6 +169,11 @@ namespace BARNEY_NS {
             lerp_t = 1.f;
             float t = -m2 / m3;
             if (t > ray_tmin && t < hitData.t) {
+              // Cut-plane: reject hits on the invisible side; has to be
+              // before anything gets written to ray or hit IDs
+              if (OptixGlobals::hitOnInvisibleSide(globals, t, ti))
+                return;
+
               vec3f N = normalize(ba * inversesqrt(m0));
               vec3f P = (vec3f)ro+t*rd;
 
@@ -203,10 +209,6 @@ namespace BARNEY_NS {
                 }
               }
           
-              // Cut-plane: reject hits on the invisible side
-              if (OptixGlobals::hitOnInvisibleSide(globals, hitData.t, ti))
-                return;
-
               // .... and let optix know we did have a hit.
               ti.reportIntersection(hitData.t, 0);
               return;
@@ -230,6 +232,11 @@ namespace BARNEY_NS {
         const float t = (-k1 - sqrtf(h)) / k2;
         const float y = m1 + t * m3;
         if (y > 0.0f && y < m0 && t > ray_tmin && t < hitData.t) {
+          // Cut-plane: reject hits on the invisible side; has to be
+          // before anything gets written to ray or hit IDs
+          if (OptixGlobals::hitOnInvisibleSide(globals, t, ti))
+            return;
+
           vec3f N = normalize(m0 * (m0 * (oa + t * rd) + rr * ba * ra) - ba * hy * y);
           vec3f P = (vec3f)ro+t*rd;
           lerp_t = y / m0;
@@ -268,10 +275,6 @@ namespace BARNEY_NS {
             }
           }
         
-          // Cut-plane: reject hits on the invisible side
-          if (OptixGlobals::hitOnInvisibleSide(globals, hitData.t, ti))
-            return;
-
           // .... and let optix know we did have a hit.
           ti.reportIntersection(hitData.t, 0);
         }

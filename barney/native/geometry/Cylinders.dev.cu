@@ -175,11 +175,15 @@ namespace BARNEY_NS {
         if (t0 > t1) return;
 
         vec3f objectN = 0.f;
+        /* do NOT write this to the ray yet: the ray may already have
+           another hit, and this one can still get rejected */
+        float t_hit;
+        bool  hitFromInside = false;
         if (ray_tmin <= t0 && t0 <= ray_tmax) {
           // front side hit:
-          ray.tMax = t0;
+          t_hit = t0;
           td *= -1.f;
-          float hit_surf_u = (ray.tMax * sd - sf) * 1.f/(s2);
+          float hit_surf_u = (t_hit * sd - sf) * 1.f/(s2);
           if (t0 == cap_t0) {
             objectN
               = (cap_t0 == cap_t_v0)
@@ -189,22 +193,31 @@ namespace BARNEY_NS {
             objectN = (td * d - fp - hit_surf_u * s);          
           }
         } else if (ray_tmin <= t1 && t1 <= ray_tmax) {
-          ray.tMax = t1;
-          float hit_surf_u = (ray.tMax * sd - sf) * 1.f/(s2);
-          if (t0 == cap_t1) {
+          // ray starts inside, and hits the back side
+          t_hit = t1;
+          hitFromInside = true;
+          float hit_surf_u = (t_hit * sd - sf) * 1.f/(s2);
+          if (t1 == cap_t1) {
+            // normals always point outwards
             objectN
-              = (cap_t0 == cap_t_v0)
-              ? -s
-              : s;
+              = (cap_t1 == cap_t_v1)
+              ? s
+              : -s;
           } else {
             objectN = (td * d - fp - hit_surf_u * s);          
           }
         } else
           return;
 
-        vec3f objectP = ray_org + ray.tMax * ray_dir;
-        float t_hit = ray.tMax;
-        objectP = objectP + 1e-4f * normalize(objectN);
+        // Cut-plane: reject hits on the invisible side; has to be before
+        // anything gets written to ray or hit IDs
+        if (OptixGlobals::hitOnInvisibleSide(globals, t_hit, ti))
+          return;
+
+        vec3f objectP = ray_org + t_hit * ray_dir;
+        // shift away from the surface, to the side that the ray is on
+        objectP = objectP
+          + (hitFromInside ? -1e-4f : 1e-4f) * normalize(objectN);
 
         float lerp_t
           = dot(objectP-v0,v1-v0)
@@ -258,11 +271,7 @@ namespace BARNEY_NS {
           }
         }
     
-        // Cut-plane: reject hits on the invisible side
-        if (OptixGlobals::hitOnInvisibleSide(globals, ray.tMax, ti))
-          return;
-
-        ti.reportIntersection(ray.tMax, 0);
+        ti.reportIntersection(t_hit, 0);
       }
 #endif
     };

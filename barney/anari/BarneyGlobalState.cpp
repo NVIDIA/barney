@@ -52,48 +52,6 @@ namespace BARNEY_NS {
       return true;
     }
 
-    TetheredModel::SP Tether::getOrCreateTetheredModel(int uniqueID)
-    {
-      std::lock_guard<std::mutex> lock(mutex);
-      if (activeModels.find(uniqueID) != activeModels.end()) {
-        BANARI_TRACK_LEAKS(std::cout << "#banari returning already created model "
-                           << uniqueID << std::endl);
-        return activeModels[uniqueID]->shared_from_this();
-      }
-
-      BANARI_TRACK_LEAKS(std::cout << "#banari creating new tethered model "
-                         << uniqueID << std::endl);
-      TetheredModel::SP newModel = std::make_shared<TetheredModel>(this,uniqueID);
-      return newModel;
-    }
-
-    TetheredModel::TetheredModel(Tether *tether, int uniqueID)
-      : tether(tether),
-        uniqueID(uniqueID)
-    {
-      BANARI_TRACK_LEAKS(std::cout << "#banari: creating new tetherd model ID "
-                         << uniqueID << std::endl);
-      model = bnModelCreate(tether->context);
-      BANARI_TRACK_LEAKS(std::cout << "#banari: created new barney model "
-                         << (int*)model << std::endl);
-    
-      // iw do NOT try to lock tether, it's already locked when it creates us!
-      tether->activeModels[uniqueID] = this;
-    }
-  
-    TetheredModel::~TetheredModel()
-    {
-      BANARI_TRACK_LEAKS(std::cout << "#banari: tethered model is dying" << std::endl);
-      std::lock_guard<std::mutex> lock(tether->mutex);
-      tether->activeModels.erase(tether->activeModels.find(uniqueID));
-    
-      if (model) {
-        BANARI_TRACK_LEAKS(std::cout << "#banari: releasing barney model handle ID "
-                           << uniqueID << std::endl);
-        bnRelease(model);
-      }
-    }
-
     // ==================================================================
     // plugin infrastructure - should at some point more to a separate
     // compilation unit

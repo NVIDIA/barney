@@ -37,6 +37,13 @@ https://registry.khronos.org/ANARI/specs/1.0/ANARI-1.0.html).
   the sphere of directions.
 - `float3 radiance [][]`: 2D Array of radiance values. The
   `radiance[0][0]` value will appear in the *lower left* of the map.
+- `bool visible = true`: Whether primary (camera) rays see the env
+  map. If the renderer's `background` (color or image) is set, primary
+  rays that miss all geometry always see that `background`, no matter
+  what `visible` is. If `background` is not set they see the env map if
+  `visible` is true, and the default background (black) if not. In all
+  cases the env map illuminates the scene, and shows up in reflections
+  and refractions.
 
 
 

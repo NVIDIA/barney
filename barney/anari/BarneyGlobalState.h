@@ -34,14 +34,14 @@ namespace BARNEY_NS {
     struct SpatialField;
     struct BarneyGlobalState;
     
-    struct TetheredModel : public std::enable_shared_from_this<TetheredModel> {
-      typedef std::shared_ptr<TetheredModel> SP;
-      TetheredModel(Tether *tether, int uniqueID);
-      ~TetheredModel();
-      BNModel model = 0;
-      Tether *const tether;
-      int     const uniqueID;
-    };
+    // struct TetheredModel : public std::enable_shared_from_this<TetheredModel> {
+    //   typedef std::shared_ptr<TetheredModel> SP;
+    //   TetheredModel(Tether *tether, int uniqueID);
+    //   ~TetheredModel();
+    //   BNModel model = 0;
+    //   Tether *const tether;
+    //   int     const uniqueID;
+    // };
 
     /*! keeps info on multiple (banari-)devices that are tethered
       together onto a singel barney ncontext */
@@ -52,16 +52,18 @@ namespace BARNEY_NS {
 
       bool allDevicesPresent();
 
-      TetheredModel::SP getOrCreateTetheredModel(int uniqueID);
-      std::map<int,TetheredModel*> activeModels;
-      std::mutex mutex;
+      // TetheredModel::SP getOrCreateTetheredModel(int uniqueID);
+      // std::map<int,TetheredModel*> activeModels;
+      // std::mutex mutex;
 
       int numRenderCallsOutstanding = 0;
       struct {
         BNCamera camera;
-        BNRenderer renderer;
         BNFrameBuffer fb;
-        BNModel model;
+        /*! one renderer and one model per tethered device (ie, per
+            slot), indexed by slot */
+        std::vector<BNRenderer> renderers;
+        std::vector<BNModel>    models;
       } deferredRenderCall;
 
       std::vector<BarneyDevice *> devices;
@@ -149,13 +151,6 @@ namespace BARNEY_NS {
       int slot = -1;
 
       std::shared_ptr<Tether> tether;
-
-      /*! created models get consecutive IDs, which allows us for
-        identifying which models created by which (tethered) device(s)
-        belong togther. Ie, if two devices A and B are tethered, then
-        the i'th model of A is always tethered with the i'th model of
-        B (and vice versa) */
-      int nextUniqueModelID = 0;
 
       bool hasBeenCommitted = false;
 

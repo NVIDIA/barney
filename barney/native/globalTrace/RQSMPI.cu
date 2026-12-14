@@ -22,7 +22,7 @@ namespace BARNEY_NS {
     {
       auto topo = context->topo; assert(topo);
       auto &workers = context->workers;
-      int numDevices = context->devices->size();
+      int numDevices = context->devices.size();
       std::vector<MPI_Request> allRequests;
 
       if (FromEnv::logQueues) 
@@ -45,7 +45,7 @@ namespace BARNEY_NS {
       std::vector<int> numIncoming(numDevices);
       std::vector<int> numOutgoing(numDevices);
       for (auto &ni : numIncoming) ni = -1;
-      for (auto device : *context->devices) {
+      for (auto device : context->devices) {
         const PLD &pld = *getPLD(device);
         int sendWorkerRank  = pld.sendPartner->worker;
         int sendWorkerLocal = pld.sendPartner->local;
@@ -96,7 +96,7 @@ namespace BARNEY_NS {
       // ------------------------------------------------------------------
       // exchange actual rays
       // ------------------------------------------------------------------
-      for (auto device : *context->devices) {
+      for (auto device : context->devices) {
         const PLD &pld = *getPLD(device);
         int sendWorkerRank  = pld.sendPartner->worker;
         int sendWorkerLocal = pld.sendPartner->local;
@@ -145,7 +145,7 @@ namespace BARNEY_NS {
       // ------------------------------------------------------------------
       // now all rays should be exchanged -- swap queues
       // ------------------------------------------------------------------
-      for (auto device : *context->devices) {
+      for (auto device : context->devices) {
         device->rayQueue->swapAfterCycle(numTimesForwarded  % topo->islandSize(),
                                          topo->islandSize());
         device->rayQueue->numActive = numIncoming[device->localRank()];

@@ -13,6 +13,10 @@ option(BARNEY_BACKEND_OPTIX  "Build OptiX Backend"         ON)
 option(BARNEY_BACKEND_HIP    "Build HIP Backend"           OFF)
 option(BARNEY_BACKEND_HIPRT  "Build HIPRT Backend"         OFF)
 option(BARNEY_MPI            "Enable MPI Support"          OFF)
+# by default the CPU backend builds embree from submodules/embree
+# (statically, in its own namespace); this uses an installed embree
+# (>= 4.4) instead
+option(BARNEY_USE_SYSTEM_EMBREE "Use system embree for the CPU backend" OFF)
 
 option(BARNEY_BUILD_BSDF_TESTS "Build numerical packed BSDF quality tests" OFF)
 option(BARNEY_BUILD_TANGENT_TESTS "Build numerical tangent generation tests" OFF)
@@ -78,14 +82,7 @@ set(CMAKE_CUDA_VISIBILITY_PRESET hidden)
 # barney's own cmake modules (e.g. Findhiprt.cmake for the HIPRT backend)
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
-find_package(anari 0.15.0 COMPONENTS code_gen)
-
-find_package(Python3 COMPONENTS Interpreter)
-option(BARNEY_AUTO_GENERATE_QUERIES "auto-generate the anari device queries"
-  ${Python3_FOUND})
-#if (BARNEY_AUTO_GENERATE_QUERIES)
-#  find_package(Python3 REQUIRED COMPONENTS Interpreter)
-#endif()
+find_package(anari 0.15.0)
 
 # ==================================================================
 # check if there's any compile language conflicts in the
@@ -94,7 +91,7 @@ option(BARNEY_AUTO_GENERATE_QUERIES "auto-generate the anari device queries"
 # versions of cuBQL within the same cmake build dir).
 # ==================================================================
 if ((BARNEY_BACKEND_HIP OR BARNEY_BACKEND_HIPRT) AND (BARNEY_BACKEND_OPTIX OR BARNEY_BACKEND_CUDA))
-  message(FATAL_ERROR "Cannot enable both HIP and CUDA back-end in the same build directory")
+#  message(FATAL_ERROR "Cannot enable both HIP and CUDA back-end in the same build directory")
 endif()
 
 if (BARNEY_BACKEND_HIP OR BARNEY_BACKEND_HIPRT)
@@ -182,35 +179,6 @@ endmacro()
 # ==================================================================
 
 # ------------------------------------------------------------------
-# owl - even if we build only for cpu (where we wouldn't use the owl
-# _library_) we'd still need the owl common classes ... so this
-# _always_ gets included first
-# ------------------------------------------------------------------
-# if (BARNEY_HAVE_CUDA)
-#   set(OWL_CUDA_STATIC ON)
-#   message(" checking ${CMAKE_CURRENT_LIST_DIR}/../optix")
-#   if (EXISTS "${CMAKE_CURRENT_LIST_DIR}/submodules/optix/include/optix.h")
-#     set(OptiX_INSTALL_DIR ${CMAKE_CURRENT_LIST_DIR}/submodules/optix)
-#   elseif (EXISTS "${CMAKE_CURRENT_LIST_DIR}/../optix/include/optix.h")
-#     message(" found ${CMAKE_CURRENT_LIST_DIR}/../optix")
-#     set(OptiX_INSTALL_DIR ${CMAKE_CURRENT_LIST_DIR}/../optix)
-#   else()
-#   endif()
-#   set(OWL_BUILD_VIEWER OFF)
-#   add_subdirectory(submodules/owl EXCLUDE_FROM_ALL)
-#   if ((NOT (DEFINED OWL_VERSION)) OR (${OWL_VERSION} VERSION_LESS ${EXPECTED_OWL_VERSION}))
-#     message(FATAL_ERROR " OWL version is too old. make sure to update your owl submodule")
-# endif()
-# else()
-#   add_library(owl-config INTERFACE)
-#   target_include_directories(owl-config INTERFACE
-#     ${CMAKE_CURRENT_LIST_DIR}/submodules/owl/include
-#   )
-# endif()
-# ------------------------------------------------------------------
-
-
-# ------------------------------------------------------------------
 # cubql
 # ------------------------------------------------------------------
 
@@ -248,9 +216,7 @@ add_library(barney_config INTERFACE)
 target_link_libraries(barney_config INTERFACE anari::helium)
 target_include_directories(barney_config INTERFACE
   $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}>
-#  $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>
   $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/3rdParty/glm/include/>
-#  $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/barney/include>
   ${CMAKE_CURRENT_LIST_DIR}
   ${CMAKE_CURRENT_LIST_DIR}/barney
   # for any owl::common stuff
@@ -278,20 +244,6 @@ include(CMakePackageConfigHelpers)
 # ==================================================================
 set(BARNEY_HAVE_NANOVDB ON)
 set(BARNEY_USE_MULTI_SCATTERING ON)
-#option(BARNEY_USE_MULTI_SCATTERING
-#  "Enable volumetric multi-scattering (HG phase, volume bounce tracking)"
-#  OFF)
-
-# iw - moved this to barneyConfig.h.in
-# 
-#target_compile_definitions(barney_config INTERFACE
-#  BARNEY_HAVE_NANOVDB=$<BOOL:${BARNEY_HAVE_NANOVDB}>
-#  BARNEY_USE_MULTI_SCATTERING=$<BOOL:${BARNEY_USE_MULTI_SCATTERING}>)
-#
-#if (BARNEY_USE_MULTI_SCATTERING)
-#  message("#barney: BARNEY_USE_MULTI_SCATTERING=ON")
-#endif()
-
 
 # ------------------------------------------------------------------
 # External field plugins

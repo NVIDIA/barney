@@ -10,8 +10,6 @@
 namespace BARNEY_NS {
   namespace native {
 
-    EnvMapLight::PLD *EnvMapLight::getPLD(Device *device)
-    { return &perLogical[device->contextRank()]; }
 
     __rtc_global
     void Normalize_cdf_y(const rtc::ComputeInterface &ci,
@@ -117,16 +115,16 @@ namespace BARNEY_NS {
       cdf_y[y] = relativeWeightOfLine;
 #endif
     }
-    
-    EnvMapLight::DD EnvMapLight::getDD(Device *device,
-                                       const affine3f &xfm) 
+  
+    EnvMapLight::DD EnvMapLight::getDD(const affine3f &xfm) 
     {
       DD dd;
       dd.dims = dims;
       if (texture) {
-        PLD *pld = getPLD(device);
+        // PLD *pld = getPLD(device);
+        auto pld = &this->rtc;
         dd.texture
-          = texture->getDD(device);
+          = texture->getDD();
         dd.cdf_y
           = (const float *)pld->cdf_y->getDD();
         dd.allCDFs_x
@@ -137,6 +135,7 @@ namespace BARNEY_NS {
         dd.allCDFs_x = 0;
       }
       dd.scale   = params.scale;
+      dd.visible = params.visible;
       dd.toWorld = toWorld;
       dd.toLocal = toLocal;
       return dd;
@@ -144,15 +143,15 @@ namespace BARNEY_NS {
 
     void EnvMapLight::commit()
     {
-#if 1
+// #if 1
       toWorld.vz = -normalize(params.up);
       toWorld.vy = -normalize(cross(toWorld.vz,params.direction));
       toWorld.vx = normalize(cross(toWorld.vy,toWorld.vz));
-#else
-      toWorld.vz = normalize(params.up);
-      toWorld.vy = normalize(cross(toWorld.vz,params.direction));
-      toWorld.vx = normalize(cross(toWorld.vy,toWorld.vz));
-#endif
+// #else
+//       toWorld.vz = normalize(params.up);
+//       toWorld.vy = normalize(cross(toWorld.vz,params.direction));
+//       toWorld.vx = normalize(cross(toWorld.vy,toWorld.vz));
+// #endif
       toLocal    = rcp(toWorld);
       assert(params.texture);
       texture    = params.texture;
@@ -164,85 +163,110 @@ namespace BARNEY_NS {
       assert(texture);
       dims = texture->getDims();
     
-      for (auto device : *devices) {
-        PLD *pld = getPLD(device);
-        auto rtc = device->rtc;
+      // for (auto device : *devices) {
+      //   PLD *pld = getPLD(device);
+      auto pld = &this->rtc;
+      auto rtc = device->rtc;
 
-        if (pld->cdf_y)
-          rtc->freeBuffer(pld->cdf_y);
-        pld->cdf_y
-          = rtc->createBuffer(dims.y*sizeof(float));
+      if (pld->cdf_y)
+        rtc->freeBuffer(pld->cdf_y);
+      pld->cdf_y
+        = rtc->createBuffer(dims.y*sizeof(float));
       
-        if (pld->allCDFs_x)
-          rtc->freeBuffer(pld->allCDFs_x);
-        pld->allCDFs_x
-          = rtc->createBuffer(dims.x*dims.y*sizeof(float));
-
-        /* computes an importance sampling weight for each pixel; gets
-           called with one thread per pixel, in a 2d launch */
-        {
-          vec2ui bs = 16;
-          vec2ui nb = divRoundUp(vec2ui(dims),bs);
-          __rtc_launch(device->rtc,
-                       ComputeWeights_xy,
-                       nb,bs,
-                       (float*)pld->allCDFs_x->getDD(),
-                       texture->getDD(device),
-                       dims);
-        }
-        /* this kernel will do one thread per line, then this one thread does
-           entire line. not great, but we're not doing this per frame,
-           anyway */
-        {
-          __rtc_launch(device->rtc,
-                       ComputeCDFs_doLine,
-                       dims.y,1024,
-                       (float*)pld->cdf_y->getDD(),
-                       (float*)pld->allCDFs_x->getDD(),
-                       dims);       
-        }
-        /* run by a single thread, to normalize the cdf_y */
-        {
-          __rtc_launch(device->rtc,
-                       Normalize_cdf_y,
-                       1,1,
-                       (float*)pld->cdf_y->getDD(),
-                       (float*)pld->allCDFs_x->getDD(),
-                       dims);
-        }
-        device->rtc->sync();
+      if (pld->allCDFs_x)
+        rtc->freeBuffer(pld->allCDFs_x);
+      pld->allCDFs_x
+        = rtc->createBuffer(dims.x*dims.y*sizeof(float));
+      
+      /* computes an importance sampling weight for each pixel; gets
+         called with one thread per pixel, in a 2d launch */
+      {
+        // ComputeWeights_xy kernelData = {
+        //   (float*)pld->allCDFs_x->getDD(),
+        //   texture->getDD(device),
+        //     dims
+        //   };
+        vec2ui bs = 16;
+        vec2ui nb = divRoundUp(vec2ui(dims),bs);
+        // pld->computeWeights_xy
+        //   ->launch(nb,bs,&kernelData);
+        __rtc_launch(device->rtc,
+                     ComputeWeights_xy,
+                     nb,bs,
+                     (float*)pld->allCDFs_x->getDD(),
+                     texture->getDD(),
+                     dims);
+        
+        
       }
+      /* this kernel will do one thread per line, then this one thread does
+         entire line. not great, but we're not doing this per frame,
+         anyway */
+      {
+        // ComputeCDFs_doLine kernelData = {
+        //   (float*)pld->cdf_y->getDD(),
+        //   (float*)pld->allCDFs_x->getDD(),
+        //   dims
+        // };
+        // pld->computeCDFs_doLine
+        //   ->launch(dims.y,1024,
+        //            &kernelData);
+        __rtc_launch(device->rtc,
+                     ComputeCDFs_doLine,
+                     dims.y,1024,
+                     (float*)pld->cdf_y->getDD(),
+                     (float*)pld->allCDFs_x->getDD(),
+                     dims);       
+      }
+      /* run by a single thread, to normalize the cdf_y */
+      {
+        // Normalize_cdf_y kernelArgs = {
+        //     (float*)pld->cdf_y->getDD(),
+        //     (float*)pld->allCDFs_x->getDD(),
+        //     dims
+        //   };
+        //   pld->normalize_cdf_y
+        //     ->launch(1,1,&kernelArgs);
+        __rtc_launch(device->rtc,
+                     Normalize_cdf_y,
+                     1,1,
+                     (float*)pld->cdf_y->getDD(),
+                     (float*)pld->allCDFs_x->getDD(),
+                     dims);
+      }
+      device->rtc->sync();
     }
   
   
-    EnvMapLight::EnvMapLight(Context *context,
-                             const DevGroup::SP &devices)
-      : Light(context,devices)
+    EnvMapLight::EnvMapLight(Device *device)
+      : Light(device)
     {
-      perLogical.resize(devices->numLogical);
-      for (auto device : *devices) {
-        PLD *pld = getPLD(device);
+      // perLogical.resize(devices->numLogical);
+      // for (auto device : *devices) {
+        // PLD *pld = getPLD(device);
+        auto pld = &this->rtc;
         auto rtc = device->rtc;
         pld->cdf_y
           = rtc->createBuffer(sizeof(float));
         pld->allCDFs_x
           = rtc->createBuffer(sizeof(float));
-      }
+
     }
 
     EnvMapLight::~EnvMapLight()
     {
       BN_TRACK_LEAKS(std::cout << "#barney: ~EnvMapLight deconstructing"
                      << std::endl);
-      for (auto device : *devices) {
-        PLD *pld = getPLD(device);
-        auto rtc = device->rtc;
-        if (pld->cdf_y)
-          rtc->freeBuffer(pld->cdf_y);
+      // for (auto device : *devices) {
+      //   PLD *pld = getPLD(device);
+      auto pld = &this->rtc;
+      auto rtc = device->rtc;
+      if (pld->cdf_y)
+        rtc->freeBuffer(pld->cdf_y);
       
-        if (pld->allCDFs_x)
-          rtc->freeBuffer(pld->allCDFs_x);
-      }
+      if (pld->allCDFs_x)
+        rtc->freeBuffer(pld->allCDFs_x);
+      // }
     }
 
   
@@ -254,6 +278,20 @@ namespace BARNEY_NS {
     
       if (member == "scale") {
         params.scale = value;
+        return true;
+      }
+
+      return false;
+    }
+
+    bool EnvMapLight::set1i(const std::string &member,
+                            const int &value) 
+    {
+      if (Light::set1i(member,value))
+        return true;
+    
+      if (member == "visible") {
+        params.visible = (value != 0);
         return true;
       }
 

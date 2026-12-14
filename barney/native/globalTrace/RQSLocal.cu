@@ -17,7 +17,7 @@ namespace BARNEY_NS {
 
     bool RQSLocal::forwardRays(bool needHitIDs)
     {
-      const int numSlots = (int)context->perLDG.size();
+      const int numSlots = context->topo->islandSize();
       if (numSlots == 1) {
         // do NOT copy or swap. rays are in trace queue, which is also
         // the shade read queue, so nothing to do.
@@ -26,17 +26,15 @@ namespace BARNEY_NS {
         return false;
       }
     
-      const int numDevices = (int)context->devices->size();
-      // const int dgSize = numDevices / numSlots;
-      // const int dgSize = 
+      const int numDevices = (int)context->devices.size();
       std::vector<int> numCopied(numDevices);
-      for (auto device : *context->devices) {
+      for (auto device : context->devices) {
         const PLD &pld = *getPLD(device);
         // int devID = device->contextRank();
         SetActiveGPU forDuration(device);
         // auto &rqs = device->rqs;
         int nextID = pld.recvPartner->local;//rqs.recvWorkerLocal;
-        auto nextDev = (*context->devices)[nextID];
+        auto nextDev = context->devices[nextID];
 
         int count = device->rayQueue->numActive;
         numCopied[nextID] = count;
@@ -47,8 +45,8 @@ namespace BARNEY_NS {
           device->rtc->copyAsync(dst.hitIDs,src.hitIDs,count*sizeof(*dst.hitIDs));
       }
 
-      for (auto device : *context->devices) {
-        int devID = device->contextRank();
+      for (auto device : context->devices) {
+        int devID = device->deviceIdx;
         device->sync();
         device->rayQueue->swapAfterCycle(numTimesForwarded % numSlots, numSlots);
         device->rayQueue->numActive = numCopied[devID];

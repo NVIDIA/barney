@@ -27,24 +27,23 @@ namespace BARNEY_NS {
     WorkerTopo::SP
     MPIContext::makeTopo(const Comm &worldComm,
                          const Comm &workerComm,
-                         const std::vector<DataGroupDescriptor> &dataGroups)
+                         const std::vector<int> &gpuIDs,
+                         const std::vector<int> &dgIDs)
     {
       std::vector<WorkerTopo::Device> devices;
-      for (auto dg : dataGroups) {
-        for (auto gpuID : dg.gpuIDs) {
-          WorkerTopo::Device dev;
-          dev.local = devices.size();
-          dev.worker = workerComm.rank;
-          dev.worldRank = worldComm.rank;
-          dev.dataRank = dg.dataRank;
-          dev.hostNameHash = getHostNameHash();
-          dev.physicalDeviceHash = rtc::getPhysicalDeviceHash(gpuID);
-          devices.push_back(dev);
-        }
+      for (int lID=0;lID<gpuIDs.size();lID++) {
+        WorkerTopo::Device dev;
+        dev.local = (int)devices.size();
+        dev.worker = workerComm.rank;
+        dev.worldRank = worldComm.rank;
+        dev.dataRank = dgIDs[lID];
+        dev.hostNameHash = getHostNameHash();
+        dev.physicalDeviceHash = rtc::getPhysicalDeviceHash(gpuIDs[lID]);
+        devices.push_back(dev);
       }
       int myCount = devices.size();
       int allCount = worldComm.allReduceAdd(myCount);
-
+      
       std::vector<WorkerTopo::Device> allDevices(allCount);
       worldComm.allGather(allDevices.data(),
                           devices.data(),
@@ -59,13 +58,15 @@ namespace BARNEY_NS {
     }
 
   
-    inline bool isPassiveNode(const std::vector<DataGroupDescriptor> &dataGroups)
-    { return dataGroups.size() == 1 && dataGroups[0].dataRank == -1; }
+    inline bool isPassiveNode(const std::vector<int> &dgIDs)
+    { return dgIDs.size() == 1 && dgIDs[0] == -1; }
   
     MPIContext::MPIContext(const Comm &worldComm,
                            const Comm &workerComm,
-                           const std::vector<DataGroupDescriptor> &dataGroups)
-      : Context(dataGroups,makeTopo(worldComm,workerComm,dataGroups)),
+                           const std::vector<int> &gpuIDs,
+                           const std::vector<int> &dgIDs)
+      : Context(gpuIDs,dgIDs,
+                makeTopo(worldComm,workerComm,gpuIDs,dgIDs)),
         world(worldComm),
         workers(workerComm)
     {
@@ -85,36 +86,33 @@ namespace BARNEY_NS {
     std::shared_ptr<FrameBuffer>
     MPIContext::createFrameBuffer()
     {
-      return std::make_shared<DistFB>(this,devices);
+      return std::make_shared<DistFB>(this);
     }
 
     /*! returns how many rays are active in all ray queues, across all
       devices and, where applicable, across all ranks */
     int MPIContext::numRaysActiveGlobally()
     {
-      assert(isActiveWorker);
       return workers.allReduceAdd(numRaysActiveLocally());
     }
 
   
-    void MPIContext::render(Renderer    *renderer,
-                            GlobalModel *model,
+    void MPIContext::render(const std::vector<Renderer *> &renderers,
+                            const std::vector<World *> &worlds,
                             Camera      *camera,
                             FrameBuffer *_fb)
     {
-      auto _context = this;
       DistFB *fb = (DistFB *)_fb;
 
       // iw - todo check perf impact of this; check if a allgather and
       // local reduce would be faster
       int lowest_accumID = workers.allReduceMin((int)fb->accumID);
-      if (lowest_accumID == 0 && fb->accumID != 0)
+      if (lowest_accumID == 0 && fb->accumID != 0) {
         fb->resetAccumulation();
-  
-      if (isActiveWorker) {
-        renderTiles(renderer,model,camera,fb);
-        finalizeTiles(fb);
       }
+  
+      renderTiles(renderers,worlds,camera,fb);
+      finalizeTiles(fb);
       fb->finalizeFrame();
     }
 
@@ -146,9 +144,9 @@ namespace BARNEY_NS {
                                int numGPUs,
                                const int *gpuIDs)
   {
-    assert(numGPUs >= numDataGroupsOnThisContext);
+    assert(dataRanksOnThisContext);
     assert(gpuIDs);
-    assert((numGPUs % numDataGroupsOnThisContext) == 0);
+    assert(numGPUs == numDataGroupsOnThisContext);
     FromEnv::init();
     for (int i=0;i<numGPUs;i++)
       assert(gpuIDs[i] >= 0);
@@ -182,22 +180,16 @@ namespace BARNEY_NS {
         ("no phyical devices for this type of rtc backend");
     assert(numPhysicalGPUs > 0);
     
-    std::vector<DataGroupDescriptor>
-      dataGroupsOnThisContext(numDataGroupsOnThisContext);
-    for (int ldgIdx=0;ldgIdx<numDataGroupsOnThisContext;ldgIdx++) {
-      auto &ldg = dataGroupsOnThisContext[ldgIdx];
-      ldg.dataRank = dataRanksOnThisContext[ldgIdx];
-    }
+    std::vector<int> _gpuIDs;
+    std::vector<int> _dgIDs;
+    for (int i=0;i<numGPUs;i++)
+      _gpuIDs.push_back(gpuIDs[i]);
+    for (int i=0;i<numGPUs;i++)
+      _dgIDs.push_back(dataRanksOnThisContext[i]);
 
-    for (int i=0;i<numGPUs;i++) {
-      auto &ldg = dataGroupsOnThisContext[i%numDataGroupsOnThisContext];
-      int gpuID = gpuIDs[i];
-      assert(gpuID >= 0);
-      ldg.gpuIDs.push_back(gpuID);
-    }
     Comm workers
-      = world.split(!isPassiveNode(dataGroupsOnThisContext));
-    return (BNContext)new MPIContext(world,workers,dataGroupsOnThisContext);
+      = world.split(!isPassiveNode(_dgIDs));
+    return (BNContext)new MPIContext(world,workers,_gpuIDs,_dgIDs);
   }
 
 }

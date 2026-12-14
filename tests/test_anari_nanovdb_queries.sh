@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-queries="${1:-$root/barney/anari/pre_generated_queries}"
+queries="${1:-$root/barney/anari/generated_queries}"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
@@ -24,8 +24,7 @@ static bool contains(const char *const *strings, const char *value)
 
 int main()
 {
-  using namespace QUERY_NAMESPACE;
-  assert(contains(query_extensions(), "ANARI_KHR_SPATIAL_FIELD_NANOVDB"));
+  using namespace BARNEY_NS;
   assert(contains(query_object_types(ANARI_SPATIAL_FIELD), "nanovdb"));
   const auto *params = static_cast<const ANARIParameter *>(query_object_info(
       ANARI_SPATIAL_FIELD, "nanovdb", "parameter", ANARI_PARAMETER_LIST));
@@ -55,10 +54,10 @@ int main()
 }
 CPP
 
-for backend in cpu cuda optix hip hiprt; do
-  "${CXX:-c++}" -std=c++17 -DQUERY_NAMESPACE="barney_$backend" \
-    -I"$queries/$backend" "$tmp/check.cpp" \
-    "$queries/$backend/generated_queries.cpp" -o "$tmp/check"
-  "$tmp/check"
-  echo "PASS: $backend NanoVDB extension, subtype, parameters, and provenance"
-done
+# the extension list itself lives in barney/anari/Extensions.cpp, not
+# in the generated queries
+grep -q '"ANARI_KHR_SPATIAL_FIELD_NANOVDB"' "$root/barney/anari/Extensions.cpp"
+"${CXX:-c++}" -std=c++17 -DBARNEY_NS=barney_test \
+  -I"$queries" "$tmp/check.cpp" "$queries/generated_queries.cpp" -o "$tmp/check"
+"$tmp/check"
+echo "PASS: NanoVDB extension, subtype, parameters, and provenance"

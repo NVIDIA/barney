@@ -17,20 +17,22 @@ namespace BARNEY_NS {
     {
       MPIContext(const Comm &worldComm,
                  const Comm &workersComm,
-                 const std::vector<DataGroupDescriptor> &dataGroupsOnThisContext);
+                 const std::vector<int> &gpuIDs,
+                 const std::vector<int> &dataGroups);
       virtual ~MPIContext();
     
       static WorkerTopo::SP
       makeTopo(const Comm &worldComm,
                const Comm &workersComm,
-               const std::vector<DataGroupDescriptor> &dataGroups);
+               const std::vector<int> &gpuIDs,
+               const std::vector<int> &dataGroups);
     
       /*! create a frame buffer object suitable to this context */
       std::shared_ptr<FrameBuffer>
       createFrameBuffer() override;
 
-      void render(Renderer    *renderer,
-                  GlobalModel *model,
+      void render(const std::vector<Renderer *> &renderers,
+                  const std::vector<World *> &worlds,
                   Camera      *camera,
                   FrameBuffer *fb) override;
 

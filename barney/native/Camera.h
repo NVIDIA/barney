@@ -61,6 +61,9 @@ namespace BARNEY_NS {
               'minumdistance' units away from the actual lens center,
               default is 0 */
             float nearClip;
+            /*! width/height ratio of the image (region); 0 means 'use
+              the frame buffer's aspect ratio' */
+            float aspect;
           } perspective;
           struct {
             vec3f org_00;
@@ -77,7 +80,7 @@ namespace BARNEY_NS {
       };
       DD dd;
 
-      Camera(Context *owner);
+      Camera(Device *device);
       virtual ~Camera() = default;
 
       /*! subtypes call from their commit() so base camera state propagates
@@ -88,7 +91,7 @@ namespace BARNEY_NS {
       bool set4f(const std::string &member, const vec4f &value) override;
       bool set4x4f(const std::string &member, const vec4f *value) override;
       
-      static Camera::SP create(Context *owner, const std::string &type);
+      static Camera::SP create(Device *device, const std::string &type);
 
       DD getDD() { return dd; }
     protected:

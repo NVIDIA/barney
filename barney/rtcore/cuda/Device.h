@@ -10,6 +10,9 @@ namespace BARNEY_NS {
   namespace rtc {
 
     int physicalDeviceCount();
+    /*! returns why this backend cannot be used on this machine, or an
+        empty string if no such problem is known */
+    inline std::string unusableReason() { return ""; }
     
     struct Buffer;
     struct Device;

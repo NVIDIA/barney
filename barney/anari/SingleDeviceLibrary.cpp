@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "anari/Device.h"
+#include "anari/autoReplicate/Device.h"
 // anari
 #include "anari/backend/LibraryImpl.h"
 #if BARNEY_MPI
@@ -53,6 +54,7 @@ namespace BARNEY_NS {
 
       
       ANARIDevice newDevice(const char *subtype) override;
+      const char **getDeviceSubtypes() override;
       const char **getDeviceExtensions(const char *deviceType) override;
     };
 
@@ -81,6 +83,16 @@ namespace BARNEY_NS {
 #endif
       }
       
+      if (subType == "autoReplicate") {
+        try {
+          return (ANARIDevice) new autoReplicate::Device(this_library(), subType);
+        } catch (std::exception &e) {
+          std::cout << "could not create barney autoReplicate device '" << TOSTRING(BARNEY_NS)
+                    << ": " << e.what() << std::endl;
+          return (ANARIDevice)0;
+        }
+      }
+      
       try {
         return (ANARIDevice) new BarneyDevice(this_library(), subType);
       } catch (std::exception &e) {
@@ -90,10 +102,28 @@ namespace BARNEY_NS {
       }
     }
 
+    /*! the device subtypes newDevice() can create; must be kept in
+        sync with newDevice() */
+    const char **BarneyLibrary::getDeviceSubtypes()
+    {
+      static const char *subtypes[] = {
+        "default",
+        "autoReplicate",
+#if BARNEY_MPI
+        "mpi",
+#endif
+        nullptr
+      };
+      return subtypes;
+    }
+
     const char **BarneyLibrary::getDeviceExtensions(const char *subType)
     {
       try {
-        BarneyDevice *device = (BarneyDevice*)newDevice(subType);
+        BARNEY_LIBRARY_NAME::BarneyBaseDevice *device
+          = (BARNEY_LIBRARY_NAME::BarneyBaseDevice*)newDevice(subType);
+        if (!device)
+          return 0;
         const char **extensions = device->extensions();
         delete device;
         return extensions;

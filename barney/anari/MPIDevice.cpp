@@ -4,6 +4,7 @@
 
 #include "Device.h"
 #include "MPIDevice.h"
+#include "anari/Extensions.h"
 #include <mpi.h>
 
 #include "Array.h"
@@ -41,16 +42,12 @@ namespace BARNEY_NS {
     
     BarneyMPIDevice::BarneyMPIDevice()
       : BarneyDevice()
-    {
-      m_enable_multiGPU = 0;
-    }
+    {}
   
     BarneyMPIDevice::BarneyMPIDevice(ANARILibrary library,
                                      const std::string &subType)
       : BarneyDevice(library,subType)
-    {
-      m_enable_multiGPU = 0;
-    }
+    {}
   
     BarneyMPIDevice::~BarneyMPIDevice()
     {
@@ -108,6 +105,16 @@ namespace BARNEY_NS {
       // }
 
       BarneyDevice::deviceCommitParameters();
+    }
+
+    const char **BarneyMPIDevice::extensions()
+    {
+      static std::vector<const char *> list = [] {
+        std::vector<const char *> list = BarneyDevice::extensionList();
+        list.push_back("ANARI_KHR_DATA_PARALLEL_MPI");
+        return nullTerminated(list);
+      }();
+      return list.data();
     }
 
     BNContext BarneyMPIDevice::createContext(const std::vector<int> &dataRanks,

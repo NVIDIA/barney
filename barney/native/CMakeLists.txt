@@ -94,8 +94,8 @@ set(HOST_SOURCES
   # volume data 
   volume/Volume.h
   volume/Volume.cpp
-  volume/ScalarField.h
-  volume/ScalarField.cpp
+  volume/SpatialField.h
+  volume/SpatialField.cpp
   volume/MCAccelerator.h
   volume/TransferFunction.h
   volume/TransferFunction.cpp
@@ -130,6 +130,8 @@ set(HOST_SOURCES
   light/DirLight.cu
   light/PointLight.h
   light/PointLight.cu
+  light/SpotLight.h
+  light/SpotLight.cu
   light/QuadLight.h
   light/QuadLight.cu
   light/EnvMap.h

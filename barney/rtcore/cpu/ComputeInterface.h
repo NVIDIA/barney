@@ -179,7 +179,7 @@ namespace BARNEY_NS {
 # define __rtc_global /*static*/
 # define __rtc_launch(dev,kernel,nb,bs,...)                             \
   {                                                                     \
-    BARNEY_NS::rtc::LaunchSystem *ls                                    \
+    BARNEY_NS::rtc::LaunchSystem *__rtc_ls                              \
       = ((BARNEY_NS::rtc::Device *)dev)->ls;                            \
     ::BARNEY_NS::rtc::Dim3Helper _nb(nb);                               \
     ::BARNEY_NS::rtc::Dim3Helper _bs(bs);                               \
@@ -201,5 +201,5 @@ namespace BARNEY_NS {
           kernel(ci,__VA_ARGS__);                                       \
         }                                                               \
     });                                                                 \
-    ls->launchAndWait(numTotal,&task);                                  \
+    __rtc_ls->launchAndWait(numTotal,&task);                            \
   }                                               

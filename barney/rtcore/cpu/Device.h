@@ -162,6 +162,9 @@ namespace BARNEY_NS {
     };
 
     int physicalDeviceCount();
+    /*! returns why this backend cannot be used on this machine, or an
+        empty string if no such problem is known */
+    inline std::string unusableReason() { return ""; }
   }
 }
 

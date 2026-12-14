@@ -209,39 +209,59 @@ namespace BARNEY_NS {
 
       auto model = m_world->makeCurrent();
 
+      static bool warnedAboutUnmappedDepth = false;
       if (m_lastFrameWasFirstFrame && m_lastFrameChannelTypes.depth != ANARI_UNKNOWN
           && !m_isAltFrame
-          && !m_didMapChannel.depth)
+          && !m_didMapChannel.depth
+          && !warnedAboutUnmappedDepth) {
+        warnedAboutUnmappedDepth = true;
         reportMessage(ANARI_SEVERITY_PERFORMANCE_WARNING,
                       "last frame had a depth buffer request, but never mapped it");
+      }
+      static bool warnedAboutUnmappedPrimID = false;
       if (m_lastFrameWasFirstFrame && m_lastFrameChannelTypes.primID != ANARI_UNKNOWN
-          && !m_didMapChannel.primID)
+          && !m_didMapChannel.primID
+          && !warnedAboutUnmappedPrimID) {
+        warnedAboutUnmappedPrimID = true;
         reportMessage(ANARI_SEVERITY_PERFORMANCE_WARNING,
                       "last frame had a primID buffer request, but never mapped it");
+      }
+      static bool warnedAboutUnmappedObjID = false;
       if (m_lastFrameWasFirstFrame && m_lastFrameChannelTypes.objID != ANARI_UNKNOWN
-          && !m_didMapChannel.objID)
+          && !m_didMapChannel.objID
+          && !warnedAboutUnmappedObjID) {
+        warnedAboutUnmappedObjID = true;
         reportMessage(ANARI_SEVERITY_PERFORMANCE_WARNING,
                       "last frame had a objID buffer request, but never mapped it");
+      }
+      static bool warnedAboutUnmappedInstID = false;
       if (m_lastFrameWasFirstFrame && m_lastFrameChannelTypes.instID != ANARI_UNKNOWN
-          && !m_didMapChannel.instID)
+          && !m_didMapChannel.instID
+          && !warnedAboutUnmappedInstID) {
+        warnedAboutUnmappedInstID = true;
         reportMessage(ANARI_SEVERITY_PERFORMANCE_WARNING,
                       "last frame had a instID buffer request, but never mapped it");
+      }
 
+      auto &deferred = state->tether->deferredRenderCall;
       if (state->slot == 0) {
         auto &peers = state->tether->devices;
         state->tether->numRenderCallsOutstanding = (int)peers.size();
-        state->tether->deferredRenderCall.model = model;
-        state->tether->deferredRenderCall.renderer = m_renderer->barneyRenderer;
-        state->tether->deferredRenderCall.fb = m_bnFrameBuffer;
-        state->tether->deferredRenderCall.camera = m_camera->barneyCamera();
+        deferred.renderers.assign(peers.size(),nullptr);
+        deferred.models.assign(peers.size(),nullptr);
+        deferred.fb = m_bnFrameBuffer;
+        deferred.camera = m_camera->barneyCamera();
       }
+      assert(state->slot >= 0 && state->slot < (int)deferred.models.size());
+      deferred.renderers[state->slot] = m_renderer->barneyRenderer;
+      deferred.models[state->slot]    = model;
       --state->tether->numRenderCallsOutstanding;
       if (state->tether->numRenderCallsOutstanding == 0) {
-        bnRender(state->tether->deferredRenderCall.renderer,
-                 state->tether->deferredRenderCall.model,
-                 state->tether->deferredRenderCall.camera,
-                 state->tether->deferredRenderCall.fb
-                 );
+        bnRender(deferred.renderers.data(),
+                 deferred.models.data(),
+                 (int)deferred.models.size(),
+                 deferred.camera,
+                 deferred.fb);
         m_lastFrameWasFirstFrame = firstFrame;
       }
       m_didMapChannel.depth = false;
@@ -259,6 +279,7 @@ namespace BARNEY_NS {
                      uint32_t *height,
                      ANARIDataType *pixelType)
     {
+      deviceState()->commitBuffer.flush();
       wait();
 
       if (deviceState()->slot != 0) {
@@ -269,8 +290,7 @@ namespace BARNEY_NS {
       int numPixels = *width * *height;
       if (channel == "channel.color") {
         if (m_channelBuffers.color)
-          throw std::runtime_error(
-                                   "trying to map color buffer, but color buffer already mapped");
+          throw std::runtime_error("trying to map color buffer, but color buffer already mapped");
         m_channelBuffers.color = new uint32_t[numPixels
                                               * (m_channelTypes.color == ANARI_FLOAT32_VEC4 ? 4 : 1)];
         bnFrameBufferRead(m_bnFrameBuffer,

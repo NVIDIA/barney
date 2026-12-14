@@ -39,10 +39,10 @@ namespace BARNEY_NS {
       // if we only do alpha on frist frame this value is NOT
       // accumulated, so only scale rgb values
       (vec3f&)color *= accumScale;
+
 #else
       color *= accumScale;
 #endif
-
       if (colorFormat == BN_FLOAT4) {
         ((vec4f*)out_rgba)[idx] = color;
       } else if (colorFormat == BN_UFIXED8_RGBA) {

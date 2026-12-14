@@ -5,7 +5,10 @@
 // Don't make changes to this directly
 
 #include <anari/anari.h>
-namespace barney_optix {
+#ifndef BARNEY_NS
+#include "barneyDeviceConfig.h"
+#endif
+namespace BARNEY_NS {
 #define ANARI_INFO_required 0
 #define ANARI_INFO_default 1
 #define ANARI_INFO_minimum 2
@@ -18,8 +21,6 @@ namespace barney_optix {
 #define ANARI_INFO_parameter 9
 #define ANARI_INFO_channel 10
 #define ANARI_INFO_use 11
-const int extension_count = 43;
-const char ** query_extensions();
 const char ** query_object_types(ANARIDataType type);
 const ANARIParameter * query_params(ANARIDataType type, const char *subtype);
 const void * query_param_info_enum(ANARIDataType type, const char *subtype, const char *paramName, ANARIDataType paramType, int infoName, ANARIDataType infoType);

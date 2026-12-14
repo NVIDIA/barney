@@ -10,7 +10,9 @@ namespace BARNEY_NS {
     Renderer::Renderer(BarneyGlobalState *s)
       : Object(ANARI_RENDERER, s), m_backgroundImage(this)
     {
-      barneyRenderer = bnRendererCreate(deviceState()->tether->context, "default");
+      barneyRenderer = bnRendererCreate(deviceState()->tether->context,
+                                        deviceState()->slot,
+                                        "default");
     }
 
     Renderer::~Renderer()
@@ -29,6 +31,8 @@ namespace BARNEY_NS {
       m_background = getParam<math::float4>("background", math::float4(0, 0, 0, 1));
       m_backgroundImage
         = getParamObject<Array2D>("background");
+      m_backgroundSpecified
+        = m_backgroundImage || hasParam("background", ANARI_FLOAT32_VEC4);
       m_cutPlane
         = getParam<math::float4> ("cutPlane", math::float4(0, 0, 0, 0));
 
@@ -44,6 +48,7 @@ namespace BARNEY_NS {
     void Renderer::finalize()
     {
       bnSetVec(barneyRenderer, "bgColor", m_background);
+      bnSet1i(barneyRenderer, "bgSpecified", (int)m_backgroundSpecified);
       bnSet1i(barneyRenderer, "crosshairs", (int)m_crosshairs);
       bnSet1i(barneyRenderer, "pathsPerPixel", (int)m_pixelSamples);
       bnSet1f(barneyRenderer, "ambientRadiance", m_ambientRadiance);
@@ -59,7 +64,8 @@ namespace BARNEY_NS {
         const bn_float4 *texels
           = (const bn_float4 *)m_backgroundImage->data();
         barneyBackgroundImage
-          = bnTexture2DCreate(deviceState()->tether->context,-1,
+          = bnTexture2DCreate(deviceState()->tether->context,
+                              deviceState()->slot,
                               BN_FLOAT4,sx,sy,
                               texels,
                               BN_TEXTURE_LINEAR,
