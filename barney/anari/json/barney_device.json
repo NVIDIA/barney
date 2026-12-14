@@ -48,7 +48,8 @@
       "bn_frame_channel_motion",
       "bn_spatial_field_block_structured",
       "bn_volume_principled",
-      "bn_volume_transfer_function1d"
+      "bn_volume_transfer_function1d",
+      "visrtx_spatial_field_region_of_interest"
     ]
   },
   "objects": [

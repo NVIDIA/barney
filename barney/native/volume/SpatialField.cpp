@@ -32,6 +32,34 @@ namespace BARNEY_NS {
     std::string SpatialField::toString() const
     { return "barney::native::SpatialField"; }
     
+    bool SpatialField::set3f(const std::string &member,
+                             const vec3f &value)
+    {
+      if (Object::set3f(member,value)) return true;
+      if (member == "roi.lower") {
+        roi.lower = value;
+        return true;
+      }
+      if (member == "roi.upper") {
+        roi.upper = value;
+        return true;
+      }
+      return false;
+    }
+
+    box3f SpatialField::getClipBounds() const
+    {
+      box3f clipped(max(worldBounds.lower,roi.lower),
+                    min(worldBounds.upper,roi.upper));
+      if (clipped.lower.x > clipped.upper.x ||
+          clipped.lower.y > clipped.upper.y ||
+          clipped.lower.z > clipped.upper.z)
+        // no overlap at all. Not all backends can handle prims with
+        // inverted bounds, so use one that has no volume instead
+        return box3f(worldBounds.lower,worldBounds.lower);
+      return clipped;
+    }
+    
     SpatialField::SP SpatialField::create(Device *device,
                                           const std::string &type)
     {
