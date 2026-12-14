@@ -343,6 +343,7 @@ namespace BARNEY_NS {
       assert(cellOffsets);
       assert(cellTypes);
       assert(scalars);
+      invalidateMCs();
     
       this->numCells = (int)cellOffsets->count;
       for (auto device : *devices) {
