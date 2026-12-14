@@ -42,18 +42,7 @@ namespace BARNEY_NS {
           needed for generation==0, as only this generation will ever
           write that channel */
       const float alpha
-        =
-#if 1
-        /* if alpha channel is supposed to be used by the app for
-           compositing reasons it should match the hitID channels'
-           decision on whether teh ray did or did not hit anything,
-           _not_ the output of the possibly stochastic decision on
-           whether a semi-transparent hit was or wasn't accepted
-           during trace */
-        (hitIDs && hitIDs[tid].primID >= 0)
-#else
-        ray.hadHit()
-#endif
+        = ray.hadHit()
         ? /* alpha is always 1 if we hit something - _any_thing */1.f
         : /* if no't hit, alpha comes from background*/state.miss.alpha;
       const float incomingZ = ray.tMax;
@@ -167,6 +156,7 @@ namespace BARNEY_NS {
             auxTiles.depth[tileID].f[tileOfs] = incomingZ;
         }
 #endif
+        
         /* any non-zero _fragment_ will always get accumulated, for every
            wave and every genertaion */
         if (fragment.x > 0.f)
@@ -178,62 +168,61 @@ namespace BARNEY_NS {
       }
 #endif
     }
-
-    void Context::shadeRaysLocally(Renderer *renderer,
-                                   GlobalModel *model,
+    
+    void Context::shadeRaysLocally(const std::vector<Renderer *> &renderers,
+                                   const std::vector<World *> &worlds,
                                    Camera *camera,
                                    FrameBuffer *fb,
                                    int generation,
                                    uint32_t rngSeed)
     {
+      assert(renderers.size() == devices.size());
+      assert(worlds.size() == devices.size());
       const Camera::DD devCamera = camera->getDD();
       const vec2i fbSize = fb->getNumPixels();
-      for (auto slotModel : model->modelSlots) {
-        World *world = slotModel->world.get();
-        for (auto device : *world->devices) {
-          SetActiveGPU forDuration(device);
-          RayQueue *rayQueue = device->rayQueue;
-          rayQueue->resetWriteQueue();
-          const int numRays = rayQueue->numActive;
-          if (numRays == 0)
-            continue;
-          const int bs = 128, nb = divRoundUp(numRays, bs);
-          TiledFB *devFB = fb->getFor(device);
-          const World::DD devWorld = world->getDD(device);
-          const Renderer::DD devRenderer = renderer->getDD(device);
-          if (FromEnv::logQueues)
-            std::cout << "#bn" << myRank() << ": ## ray queue kernel SHADE "
-                      << std::endl
-                      << "  from " << rayQueue->traceAndShadeReadQueue.rays << " + "
-                      << rayQueue->traceAndShadeReadQueue.states << std::endl
-                      << "  to " << rayQueue->receiveAndShadeWriteQueue.rays
-                      << " + " << rayQueue->receiveAndShadeWriteQueue.states
-                      << std::endl;
-          __rtc_launch(/* device     */device->rtc,
-                       /* kernel     */_shadeRays,
-                      /* launchdims */ nb, bs,
-           /* -----kernel args ----- */
-                                       devWorld,
-                                       devRenderer,
-                                       devCamera,
-                                       fbSize,
-                                       devFB->accumTiles,
-                                       devFB->auxTiles,
-                                       (int)fb->accumID,
-                                       rayQueue->getDD(),
-                                       // rayQueue->traceAndShadeReadQueue,
-                                       // numRays,
-                                       // rayQueue->receiveAndShadeWriteQueue,
-                                       // rayQueue->_d_nextWritePos,
-                                       generation);
-        }
+      for (int did=0;did<devices.size();did++) {
+        World *world = worlds[did];
+        auto device = devices[did];
+        SetActiveGPU forDuration(device);
+        RayQueue *rayQueue = device->rayQueue;
+        rayQueue->resetWriteQueue();
+        const int numRays = rayQueue->numActive;
+        if (numRays == 0)
+          continue;
+        const int bs = 128, nb = divRoundUp(numRays, bs);
+        TiledFB *devFB = fb->getFor(device);
+        const World::DD devWorld = world->getDD();
+        Renderer *renderer = renderers[did];
+        const Renderer::DD devRenderer = renderer->getDD();
+        if (FromEnv::logQueues)
+          std::cout << "#bn" << myRank() << ": ## ray queue kernel SHADE "
+                    << std::endl
+                    << "  from " << rayQueue->traceAndShadeReadQueue.rays << " + "
+                    << rayQueue->traceAndShadeReadQueue.states << std::endl
+                    << "  to " << rayQueue->receiveAndShadeWriteQueue.rays
+                    << " + " << rayQueue->receiveAndShadeWriteQueue.states
+                    << std::endl;
+        __rtc_launch(/* device     */device->rtc,
+                     /* kernel     */_shadeRays,
+                     /* launchdims */ nb, bs,
+                     /* -----kernel args ----- */
+                     devWorld,
+                     devRenderer,
+                     devCamera,
+                     fbSize,
+                     devFB->accumTiles,
+                     devFB->auxTiles,
+                     (int)fb->accumID,
+                     rayQueue->getDD(),
+                     generation);
       }
-      for (auto device : *devices) {
+      for (auto device : this->devices) {
         SetActiveGPU forDuration(device);
         device->rtc->sync();
         device->rayQueue->swapAfterShade();
         device->rayQueue->numActive = device->rayQueue->readNumActive();
       }
     }
+    
   } // namespace native
 } // namespace BARNEY_NS

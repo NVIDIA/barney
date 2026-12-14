@@ -36,6 +36,8 @@ namespace BARNEY_NS {
       bool m_fadeOutDenoiser{false};
       bool m_upscale{false};
       anari::math::float4 m_background{0.f, 0.f, 0.f, 1.f};
+      /*! whether the app set 'background' (color or image) at all */
+      bool m_backgroundSpecified{false};
       anari::math::float4 m_cutPlane{0.f, 0.f, 0.f, -1e30f};
 
       /*! @{ for multi-scattering: as of the time fo this writing

@@ -36,7 +36,7 @@ namespace BARNEY_NS {
                       "app set camera.position to NAN coordinates");
 
       m_dir = math::normalize
-        (getParam<math::float3>("direction",math::float3(0.f, 0.f, 1.f)));
+        (getParam<math::float3>("direction",math::float3(0.f, 0.f, -1.f)));
       if (isnan(m_dir.x + m_dir.y + m_dir.z))
         reportMessage(ANARI_SEVERITY_ERROR,
                       "app set camera.direction to NAN coordinates");

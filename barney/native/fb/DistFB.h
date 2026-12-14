@@ -54,21 +54,20 @@ namespace BARNEY_NS {
     struct DistFB : public FrameBuffer {
       typedef std::shared_ptr<DistFB> SP;
 
-      DistFB(MPIContext *context,
-             const DevGroup::SP &devices);
+      DistFB(MPIContext *context);
     
       virtual ~DistFB();
 
-      struct PLD {
-        /* can get tile descs and and accumtiles from
-           FrameBuffer::PLD->tiledfb */
-        struct {
-          CompressedColorTile  *compressedColorTiles = 0;
-          CompressedNormalTile *compressedNormalTiles = 0;
-        } localSend;
+      /*! per-device staging area for compressing local tiles before
+        sending them to the owner (tile descs and accum tiles come
+        from the device's tiledFB) */
+      struct LocalSend {
+        CompressedColorTile  *compressedColorTiles = 0;
+        CompressedNormalTile *compressedNormalTiles = 0;
       };
-      PLD *getPLD(Device *device);
-      std::vector<PLD> perLogical;
+      /*! one per local device, indexed by device->deviceIdx */
+      std::vector<LocalSend> localSends;
+      LocalSend *getLocalSend(Device *device);
     
       /*! resize frame buffer to given number of pixels and the
         indicated types of channels; color will only ever get queries

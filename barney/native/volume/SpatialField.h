@@ -19,26 +19,32 @@ namespace BARNEY_NS {
     /*! abstracts any sort of scalar field (unstructured, amr,
       structured, rbfs....) _before_ any transfer function(s) get
       applied to it */
-    struct ScalarField : public Object
+    struct SpatialField : public Object
     {
-      typedef std::shared_ptr<ScalarField> SP;
+      typedef std::shared_ptr<SpatialField> SP;
 
-      /*! Device-side data common to all ScalarFields that live on the device */
+      /*! Device-side data common to all SpatialFields that live on the device */
       struct DD {
         /*! world bounds, CLIPPED TO DOMAIN (if non-empty domain is present!) */
         box3f                worldBounds;
+        /*! worldBounds, clipped to the field's region of interest (if
+          set). This is what accels have to restrict their rays to;
+          worldBounds still describes the un-clipped field */
+        box3f                clipBounds;
       };
-      DD getDD(Device *device) const { return { worldBounds }; }
+      DD getDD() const { return { worldBounds, getClipBounds() }; }
     
-      ScalarField(Context *context,
-                  const DevGroup::SP &devices,
+      SpatialField(Device *device,
+                  // Context *context,
+                  // const DevGroup::SP &devices,
                   const box3f &domain=box3f());
 
       /*! pretty-printer for printf-debugging */
       std::string toString() const override;
       
-      static ScalarField::SP create(Context *context,
-                                    const DevGroup::SP &devices,
+      static SpatialField::SP create(Device *device,
+                                    // Context *context,
+                                    // const DevGroup::SP &devices,
                                     const std::string &type);
 
       /*! creates an acceleration structure for a 'volume' object using
@@ -63,15 +69,31 @@ namespace BARNEY_NS {
       /*! create, fill, and return a macrocell grid for this field */
       virtual MCGrid::SP buildMCs();
 
+      /*! @{ parameter set/commit interface; "roi.lower" and
+        "roi.upper" specify the region of interest */
+      bool set3f(const std::string &member, const vec3f &value) override;
+      /*! @} */
+
+      /*! the part of worldBounds that is inside the region of
+        interest; a single point if there is no overlap */
+      box3f getClipBounds() const;
+
       MCGrid::SP  mcGrid;
       box3f       worldBounds;
+
+      /*! region of interest, in the field's object space (ie, same
+        space as worldBounds): anything outside this box gets clipped
+        away. This only clips _where_ the field gets sampled, samples
+        inside the box can still interpolate values from outside of
+        it. Default is unbounded */
+      box3f       roi = box3f(vec3f(-BARNEY_INF),vec3f(+BARNEY_INF));
     
       /*! a clipping box used to restrict whatever primitives the volume
         may be made up to down to a specific 3d box. e.g., if there's
         ghost cells, or if this is a spatial partitioning of a umesh,
         etc */
       const box3f domain;
-      DevGroup::SP const devices;
+      // DevGroup::SP const devices;
     };
   
     /*! abstraction for a class that can sample a given scalar
@@ -86,7 +108,7 @@ namespace BARNEY_NS {
       the sampler will know the actual type of that sampler (and it's
       DD)
     */
-    struct ScalarFieldSampler {
+    struct SpatialFieldSampler {
       virtual void build() = 0;
       struct DD {
         /* derived classes ned to implement:

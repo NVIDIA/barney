@@ -17,6 +17,8 @@
       "khr_light_directional",
       "khr_light_hdri",
       "khr_light_point",
+      "khr_light_spot",
+      "khr_light_ring",
       "khr_material_matte",
       "khr_material_physically_based",
       "khr_sampler_image1d",
@@ -43,14 +45,29 @@
       "khr_renderer_denoise",
       "khr_sampler_primitive",
       "khr_spatial_field_nanovdb",
-      "nv_frame_buffers_cuda",
       "bn_frame_channel_motion",
       "bn_spatial_field_block_structured",
       "bn_volume_principled",
-      "bn_volume_transfer_function1d"
+      "bn_volume_transfer_function1d",
+      "visrtx_spatial_field_region_of_interest"
     ]
   },
   "objects": [
+    {
+      "type": "ANARI_LIGHT",
+      "name": "hdri",
+      "parameters": [
+        {
+          "name": "visible",
+          "types": [
+            "ANARI_BOOL"
+          ],
+          "tags": [],
+          "default": true,
+          "description": "whether the light can be directly seen; a background set on the renderer takes precedence for primary rays"
+        }
+      ]
+    },
     {
       "type": "ANARI_RENDERER",
       "name": "default",

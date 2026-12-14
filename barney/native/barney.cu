@@ -4,7 +4,9 @@
 
 #include "native/Context.h"
 #include "native/FromEnv.h"
-#include "native/GlobalModel.h"
+#include "native/render/World.h"
+#include "native/volume/Volume.h"
+#include "native/Group.h"
 #include "native/render/Renderer.h"
 #include "native/light/Light.h"
 #include "native/Camera.h"
@@ -100,10 +102,10 @@ namespace BARNEY_NS {
     return (Renderer *)renderer;
   }
   
-  inline GlobalModel *checkGet(BNModel model)
+  inline World *checkGet(BNModel model)
   {
     assert(model);
-    return (GlobalModel *)model;
+    return (World *)model;
   }
   
   inline std::string checkGet(const char *s)
@@ -157,10 +159,10 @@ namespace BARNEY_NS {
     return (Volume *)volume;
   }
   
-  inline ScalarField *checkGet(BNScalarField sf)
+  inline SpatialField *checkGet(BNScalarField sf)
   {
     assert(sf);
-    return (ScalarField *)sf;
+    return (SpatialField *)sf;
   }
   
   inline Group *checkGet(BNGroup group)
@@ -191,10 +193,10 @@ namespace BARNEY_NS {
     return checkGet(data)->shared_from_this()->as<Data>();
   }
   
-  inline std::shared_ptr<ScalarField> checkGetSP(BNScalarField sf)
+  inline std::shared_ptr<SpatialField> checkGetSP(BNScalarField sf)
   {
     if (!sf) return {};
-    return ((Object*)sf)->shared_from_this()->as<ScalarField>();
+    return ((Object*)sf)->shared_from_this()->as<SpatialField>();
   }
   // ------------------------------------------------------------------
 
@@ -298,30 +300,30 @@ namespace BARNEY_NS {
   // ------------------------------------------------------------------
   
   BARNEY_API
-  BNModel bnModelCreate(BNContext _context)
+  BNModel bnModelCreate(BNContext _context, int slot)
   {
     LOG_API_ENTRY;
     Context *context = checkGet(_context);
     assert(context);
-    std::shared_ptr<GlobalModel> model = context->createModel();
+    std::shared_ptr<World> model = context->createModel(slot);
     return (BNModel)context->initReference(model);
   }
 
   BARNEY_API
   BNRenderer bnRendererCreate(BNContext _context,
+                              int slot,
                               const char *ignoreForNow)
   {
     LOG_API_ENTRY;
     Context *context = checkGet(_context);
-    std::shared_ptr<Renderer> renderer = context->createRenderer();
+    std::shared_ptr<Renderer> renderer = context->createRenderer(slot);
     return (BNRenderer)context->initReference(renderer);
   }
 
-  /*! allows for setting one of 5 attribute arrays for the given slot's
+  /*! allows for setting one of 5 attribute arrays for the given
     model. */
   BARNEY_API
   void bnSetInstanceAttributes(BNModel model,
-                               int slot,
                                const char *whichAttribute,
                                BNData value)
   {
@@ -330,45 +332,40 @@ namespace BARNEY_NS {
       = value
       ? ((Data *)value)->shared_from_this()->as<Data>()
       : Data::SP{};
-    checkGet(model)->setInstanceAttributes(slot,whichAttribute,data);
+    checkGet(model)->setInstanceAttributes(whichAttribute,
+                                           data?data->as<PODData>():PODData::SP{});
   }
 
   
   BARNEY_API
   void bnSetInstances(BNModel model,
-                      int slot,
                       BNGroup *_groups,
                       BNTransform *xfms,
                       int numInstances)
   {
     LOG_API_ENTRY;
-    checkGet(model)->setInstances(slot,
-                                  (Group **)_groups,
+    checkGet(model)->setInstances((Group **)_groups,
                                   (const affine3f *)xfms,
                                   numInstances);
   }
 
   BARNEY_API
   void bnUpdateInstanceTransforms(BNModel model,
-                                  int slot,
                                   BNTransform *xfms,
                                   int numInstances)
   {
     LOG_API_ENTRY;
-    checkGet(model)->updateInstanceTransforms(slot,
-                                              (const affine3f *)xfms,
+    checkGet(model)->updateInstanceTransforms((const affine3f *)xfms,
                                               numInstances);
   }
 
   BARNEY_API
   void bnSetInstanceMotionDeltas(BNModel model,
-                                 int slot,
                                  BNTransform *deltas,
                                  int numInstances)
   {
     LOG_API_ENTRY;
-    checkGet(model)->setInstanceMotionDeltas(slot,
-                                             (const affine3f *)deltas,
+    checkGet(model)->setInstanceMotionDeltas((const affine3f *)deltas,
                                              numInstances);
   }
 
@@ -396,8 +393,8 @@ namespace BARNEY_NS {
                                     const char *type)
   {
     Context *context = checkGet(_context);
-    std::shared_ptr<ScalarField> sf
-      = context->createScalarField(slot,type);
+    std::shared_ptr<SpatialField> sf
+      = context->createSpatialField(slot,type);
     return (BNScalarField)context->initReference(sf);
   }
   
@@ -495,7 +492,6 @@ namespace BARNEY_NS {
     
     if (!_sf)
       return {};
-    std::shared_ptr<ScalarField> sf = checkGetSP(_sf);
     std::shared_ptr<Volume> volume
       = context->createVolume(checkGetSP(_sf));
     return (BNVolume)context->initReference(volume);
@@ -573,12 +569,11 @@ namespace BARNEY_NS {
   }
   
   BARNEY_API
-  void  bnBuild(BNModel model,
-                int slot)
+  void  bnBuild(BNModel model)
   {
     BARNEY_ENTER(__PRETTY_FUNCTION__);
     LOG_API_ENTRY;
-    checkGet(model)->build(slot);
+    checkGet(model)->build();
     BARNEY_LEAVE(__PRETTY_FUNCTION__,);
   }
   
@@ -750,6 +745,13 @@ namespace BARNEY_NS {
   {
     return rtc::physicalDeviceCount();
   }
+
+  BARNEY_API
+  const char *bnUnusableReason()
+  {
+    static const std::string reason = rtc::unusableReason();
+    return reason.empty() ? nullptr : reason.c_str();
+  }
   
   BARNEY_API
   void bnAccumReset(BNFrameBuffer fb)
@@ -758,15 +760,39 @@ namespace BARNEY_NS {
   }
   
   BARNEY_API
-  void bnRender(BNRenderer renderer,
-                BNModel    model,
-                BNCamera   camera,
-                BNFrameBuffer fb)
+  void bnRender(const BNRenderer *_renderers,
+                const BNModel    *_models,
+                int               numSlots,
+                BNCamera          _camera,
+                BNFrameBuffer     _fb)
   {
     static int numCalls = 0;
     if (++numCalls < 10)
       LOG_API_ENTRY;
-    checkGet(model)->render(checkGet(renderer),checkGet(camera),checkGet(fb));
+    assert(_renderers);
+    assert(_models);
+    FrameBuffer *fb = checkGet(_fb);
+    Camera *camera = checkGet(_camera);
+    Context *context = fb->context;
+    assert(context);
+    if (numSlots != (int)context->devices.size())
+      throw std::runtime_error("bnRender: number of renderers/models ("
+                               +std::to_string(numSlots)
+                               +") does not match number of slots in context ("
+                               +std::to_string(context->devices.size())+")");
+    std::vector<Renderer *> renderers(numSlots);
+    std::vector<World *>    worlds(numSlots);
+    for (int i=0;i<numSlots;i++) {
+      renderers[i] = checkGet(_renderers[i]);
+      worlds[i]    = checkGet(_models[i]);
+      if (renderers[i]->device != context->devices[i] ||
+          worlds[i]->device    != context->devices[i])
+        throw std::runtime_error("bnRender: renderers[i]/models[i] must have been created on slot i");
+    }
+    if (context->myRank() == 0 && FromEnv::logQueues) 
+      std::cout << "============================================ new frame\n";
+    context->ensureRayQueuesLargeEnoughFor(fb);
+    context->render(renderers,worlds,camera,fb);
   }
 
 } 

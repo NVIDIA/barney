@@ -21,6 +21,20 @@ https://registry.khronos.org/ANARI/specs/1.0/ANARI-1.0.html).
   resolution and uses the OptiX AI upscaler (UPSCALE2X) for
   full-resolution output. Requires OptiX 8+ and NVIDIA RTX GPU.
 
+## Spatial Fields
+
+### Region of Interest (`structuredRegular`, `nanovdb`, `unstructured`, `blockStructured`)
+
+- `box3 roi` (`ANARI_FLOAT32_BOX3`, default: unbounded) : clips the
+  field - and any volume or iso-surface using it - to the given box.
+  The box is in the field's object space, ie, after the field's own
+  `origin`/`spacing` (or NanoVDB grid transform) have been applied,
+  but before any instance transform. This only restricts where the
+  field gets sampled: samples inside the box still interpolate values
+  that lie outside of it. World, group, etc bounds shrink to the
+  box, too. Apps can check for this through the
+  `ANARI_VISRTX_SPATIAL_FIELD_REGION_OF_INTEREST` extension.
+
 ## Lights (`bnLightCreate(<subtype>)`)
 
 ### Environment Map/HDRI Light (`hdri`)
@@ -37,6 +51,13 @@ https://registry.khronos.org/ANARI/specs/1.0/ANARI-1.0.html).
   the sphere of directions.
 - `float3 radiance [][]`: 2D Array of radiance values. The
   `radiance[0][0]` value will appear in the *lower left* of the map.
+- `bool visible = true`: Whether primary (camera) rays see the env
+  map. If the renderer's `background` (color or image) is set, primary
+  rays that miss all geometry always see that `background`, no matter
+  what `visible` is. If `background` is not set they see the env map if
+  `visible` is true, and the default background (black) if not. In all
+  cases the env map illuminates the scene, and shows up in reflections
+  and refractions.
 
 
 

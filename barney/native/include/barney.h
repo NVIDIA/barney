@@ -253,13 +253,17 @@ BNCamera      bnCameraCreate(BNContext context,
 BARNEY_API
 BNFrameBuffer bnFrameBufferCreate(BNContext context, int deprecated=0);
 
+/*! creates a new model (ie, world of instances) that lives on the
+    given slot's device */
 BARNEY_API
-BNModel       bnModelCreate(BNContext ctx);
+BNModel       bnModelCreate(BNContext ctx, int slot);
 
-/*! create a new renderer object. Currently supported types:
-    "pathTracer", "default" (same as pathtracer) */
+/*! create a new renderer object on the given slot's
+    device. Currently supported types: "pathTracer", "default" (same
+    as pathtracer) */
 BARNEY_API
 BNRenderer    bnRendererCreate(BNContext ctx,
+                               int slot,
                                const char *type BN_IF_CPP(= "default"));
 
 
@@ -269,6 +273,13 @@ BNRenderer    bnRendererCreate(BNContext ctx,
 
 BARNEY_API
 int bnPhysicalDeviceCount();
+
+/*! checks if this backend can actually be used on this machine - even
+    if there are physical devices, the driver may for example not
+    support OptiX. Returns null if no problem was found, else a string
+    that describes the problem. The check is only done once. */
+BARNEY_API
+const char *bnUnusableReason();
 
 BARNEY_API
 void bnCommit(BNObject target);
@@ -363,8 +374,7 @@ BARNEY_API
 void  bnAddReference(BNObject object);
 
 BARNEY_API
-void  bnBuild(BNModel model,
-              int whichDataSlot);
+void  bnBuild(BNModel model);
 
 // ==================================================================
 // render interface
@@ -392,17 +402,20 @@ BARNEY_API
 void bnFrameBufferGetSize(BNFrameBuffer fb, int *sizeX, int *sizeY);
 
 BARNEY_API
-void bnRender(BNRenderer    renderer,
-              BNModel       model,
-              BNCamera      camera,
-              BNFrameBuffer fb);
+/*! render a frame. 'renderers' and 'models' must each contain one
+    entry per slot (ie, per device) in this context, with
+    renderers[i] and models[i] having been created on slot i */
+void bnRender(const BNRenderer *renderers,
+              const BNModel    *models,
+              int               numSlots,
+              BNCamera          camera,
+              BNFrameBuffer     fb);
 
 /*! Instance transforms must be finite with a representable finite inverse.
     Invalid submissions throw before changing the model; singular instances
     have no supported traversal or normal transform. */
 BARNEY_API
 void bnSetInstances(BNModel model,
-                    int whichSlot,
                     BNGroup *groupsToInstantiate,
                     BNTransform *instanceTransforms,
                     int numInstances);
@@ -416,7 +429,6 @@ void bnSetInstances(BNModel model,
     no motion output is produced regardless of BN_FB_MOTION request. */
 BARNEY_API
 void bnSetInstanceMotionDeltas(BNModel model,
-                               int whichSlot,
                                BNTransform *motionDeltas,
                                int numInstances);
     
@@ -429,15 +441,13 @@ void bnSetInstanceMotionDeltas(BNModel model,
     transform rejects the entire update before changing the model. */
 BARNEY_API
 void bnUpdateInstanceTransforms(BNModel model,
-                                int whichSlot,
                                 BNTransform *instanceTransforms,
                                 int numInstances);
 
-/*! allows for setting one of 5 attribute arrays for the given slot's
+/*! allows for setting one of 5 attribute arrays for the given
     model. */
 BARNEY_API
 void bnSetInstanceAttributes(BNModel model,
-                             int whichSlot,
                              const char *attributeName,
                              BNData data);
 
@@ -450,7 +460,6 @@ void bnSetInstanceAttributes(BNModel model,
     no motion output is produced regardless of BN_FB_MOTION request. */
 BARNEY_API
 void bnSetInstanceMotionDeltas(BNModel model,
-                               int whichSlot,
                                BNTransform *motionDeltas,
                                int numInstances);
 

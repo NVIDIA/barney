@@ -42,7 +42,7 @@ namespace BARNEY_NS {
       std::vector<PLD> perLogical;
     
       MPIAll2all(MPIContext *context);
-      void traceRays(GlobalModel *model, uint32_t rngSeed, bool needHitIDs) override;
+      void traceRays(const std::vector<World *> &worlds, uint32_t rngSeed, bool needHitIDs) override;
 
       // ====================== helper fcts ======================
 
@@ -57,7 +57,7 @@ namespace BARNEY_NS {
       void sendAndReceiveRays();
 
       // step 3: trace all rays on each device
-      void traceAllReceivedRays(GlobalModel *model, uint32_t rngSeed, bool needHitIDs);
+      void traceAllReceivedRays(const std::vector<World *> &worlds, uint32_t rngSeed, bool needHitIDs);
 
       // step 4: send all traced hits back to devices that originally
       // sent the rays, and correspondingly receive those from others

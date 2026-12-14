@@ -32,8 +32,9 @@ referencing a nonexistent `LeafNode::isActive`. Other client warnings are errors
 
 ## Extension declarations and query snapshots
 
-All five backend manifests declare `KHR_SPATIAL_FIELD_NANOVDB`. Regenerate the
-checked-in CPU, CUDA, OptiX, HIP and HIPRT queries with the same SDK used to build:
+`barney/anari/json/barney_device.json` declares `KHR_SPATIAL_FIELD_NANOVDB`,
+and `barney/anari/Extensions.cpp` lists it for every backend. Regenerate the
+checked-in, backend-independent queries with the same SDK used to build:
 
 ```sh
 python3 scripts/generate_anari_queries.py /path/to/anari/share/anari/code_gen
@@ -41,20 +42,19 @@ python3 scripts/generate_anari_queries.py /path/to/anari/share/anari/code_gen --
 bash tests/test_anari_nanovdb_queries.sh
 ```
 
-The check compares complete generated files, not just extension strings. The
-query test compiles and executes each backend's query implementation without
-requiring its rendering hardware, checking extension discovery, `nanovdb`
-subtype, required byte-array data, linear default, and extension provenance.
+The check compares complete generated files, and that `Extensions.cpp` starts
+with the generated extension list in the same order. The query test compiles
+and executes the query implementation without requiring rendering hardware,
+checking that the extension is listed, the `nanovdb` subtype, required
+byte-array data, linear default, and extension provenance.
 This does not establish HIP/HIPRT rendering support on a non-HIP machine.
 
 The inherited SDK schema lists `cubic` as a filter value. Barney's documented
 linear fallback still applies; declaration of the extension is not a claim of
 full cubic-filter conformance. Query generation uses the SDK schema unchanged.
 
-To verify the no-generator build path, configure
-`-DBARNEY_AUTO_GENERATE_QUERIES=OFF`, build, then restore the option to `ON` for
-normal development. CMake tracks SDK API JSON and generator Python dependencies
-so edits to either trigger query regeneration.
+The build never runs the generator (and does not need Python); after editing
+any of `barney/anari/json/*.json`, rerun the script above and commit the result.
 
 ## Contract and envelope inventory
 

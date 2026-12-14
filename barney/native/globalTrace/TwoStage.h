@@ -47,7 +47,7 @@ namespace BARNEY_NS {
       const bool opt_mpi;
 
       TwoStage(MPIContext *context);
-      void traceRays(GlobalModel *model, uint32_t rngSeed, bool needHitIDs) override;
+      void traceRays(const std::vector<World *> &worlds, uint32_t rngSeed, bool needHitIDs) override;
     
       void ensureAllOurQueuesAreLargeEnough();
       void exchangeHowManyRaysEachDeviceHas();    
@@ -69,7 +69,7 @@ namespace BARNEY_NS {
       std::vector<int> _rankOf;
 
       // step 3: trace all rays on each device
-      void traceAllReceivedRays(GlobalModel *model, uint32_t rngSeed, bool needHitIDs);
+      void traceAllReceivedRays(const std::vector<World *> &worlds, uint32_t rngSeed, bool needHitIDs);
 
       Comm &world;
 

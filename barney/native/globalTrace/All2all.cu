@@ -24,9 +24,11 @@ namespace BARNEY_NS {
       rayOnly[tid].org = rayQueue[tid].org;
       rayOnly[tid].dir = rayQueue[tid].dir;
       rayOnly[tid].tMax = rayQueue[tid].tMax;
+      rayOnly[tid].rngSeed = rayQueue[tid].rngSeed;
       rayOnly[tid].isInMedium = rayQueue[tid].isInMedium;
       rayOnly[tid].isShadowRay = rayQueue[tid].isShadowRay;
       rayOnly[tid].dbg = rayQueue[tid]._dbg;
+      rayOnly[tid].crosshair = rayQueue[tid].crosshair;
 #endif
     }
 
@@ -68,9 +70,11 @@ namespace BARNEY_NS {
       rayQueue[tid].org = rayOnly[tid].org;
       rayQueue[tid].dir = rayOnly[tid].dir;
       rayQueue[tid].tMax = rayOnly[tid].tMax;
+      rayQueue[tid].rngSeed = rayOnly[tid].rngSeed;
       rayQueue[tid].isInMedium = rayOnly[tid].isInMedium;
       rayQueue[tid].isShadowRay = rayOnly[tid].isShadowRay;
       rayQueue[tid]._dbg = rayOnly[tid].dbg;
+      rayQueue[tid].crosshair = rayOnly[tid].crosshair;
       rayQueue[tid].bsdfType = PackedBSDF::INVALID;
 #endif
     }
@@ -148,15 +152,15 @@ namespace BARNEY_NS {
         context(context)
     {
       opt_mpi = FromEnv::enabled("opt_mpi");
-      if (opt_mpi && context->devices->numLogical > 1)
+      if (opt_mpi && context->devices.size() > 1)
         throw std::runtime_error("opt_mpi_all2all optimization only works for exactly one gpu per rank, and without island parallelism");
       if (opt_mpi)
         std::cout << "trying to optimize mpi-calls in all2all method" <<std::endl;
-      perLogical.resize(context->devices->numLogical);
+      perLogical.resize(context->devices.size());
 
       auto topo = context->topo;
       int islandSize = context->topo->islandSize();
-      for (auto device : *context->devices) {
+      for (auto device : context->devices) {
         auto pld = getPLD(device);
         int myGID = device->globalRank();
         auto &ourDev  = topo->allDevices[myGID];
@@ -167,14 +171,14 @@ namespace BARNEY_NS {
     MPIAll2all::PLD *MPIAll2all::getPLD(Device *device)
     {
       assert(device);
-      assert(device->contextRank() >= 0);
-      assert(device->contextRank() < perLogical.size());
-      return &perLogical[device->contextRank()];
+      assert(device->deviceIdx >= 0);
+      assert(device->deviceIdx < perLogical.size());
+      return &perLogical[device->deviceIdx];
     }
 
     void MPIAll2all::ensureAllOurQueuesAreLargeEnough()
     {
-      for (auto device : *context->devices) {
+      for (auto device : context->devices) {
         auto rtc = device->rtc;
         PLD *pld = getPLD(device);
         size_t ourRequiredQueueSize
@@ -212,7 +216,7 @@ namespace BARNEY_NS {
       auto topo = context->topo;
 
       if (opt_mpi) {
-        auto device = context->devices->get(0);
+        auto device = context->devices[0];
         auto pld = getPLD(device);
         const int &myRayCount = device->rayQueue->numActive;
         BN_MPI_CALL(Allgather(&myRayCount,1,MPI_INT,
@@ -222,7 +226,7 @@ namespace BARNEY_NS {
       } else {
         int islandSize = context->topo->islandSize();
         std::vector<MPI_Request> requests;
-        for (auto device : *context->devices) {
+        for (auto device : context->devices) {
           auto pld = getPLD(device);
           int myGID = device->globalRank();
           auto &ourDev  = topo->allDevices[myGID];
@@ -258,13 +262,13 @@ namespace BARNEY_NS {
     }
 
   
-    void MPIAll2all::traceAllReceivedRays(GlobalModel *model,
+    void MPIAll2all::traceAllReceivedRays(const std::vector<World *> &worlds,
                                           uint32_t rngSeed,
                                           bool needHitIDs)
     {
       auto topo = context->topo;
 
-      for (auto device : *context->devices) {
+      for (auto device : context->devices) {
         SetActiveGPU forDuration(device);
         PLD *pld = getPLD(device);
         __rtc_launch(device->rtc,
@@ -283,7 +287,7 @@ namespace BARNEY_NS {
                        pld->numRemoteRaysReceived);
       }
     
-      for (auto device : *context->devices) {
+      for (auto device : context->devices) {
         PLD *pld = getPLD(device);
       
         device->rtc->sync();
@@ -298,7 +302,7 @@ namespace BARNEY_NS {
         device->rayQueue->numActive = pld->numRemoteRaysReceived;
       }
 
-      context->traceRaysLocally(model,rngSeed,needHitIDs);
+      context->traceRaysLocally(worlds,rngSeed,needHitIDs);
     }
   
 
@@ -307,7 +311,7 @@ namespace BARNEY_NS {
       auto topo = context->topo;
       auto &world = context->world;
 
-      for (auto device : *context->devices) {
+      for (auto device : context->devices) {
         SetActiveGPU forDuration(device);
         PLD *pld = getPLD(device);
         int numRays = device->rayQueue->numActive;
@@ -326,7 +330,7 @@ namespace BARNEY_NS {
         std::vector<int> recvOffsets(world.size);
         std::vector<int> recvCounts(world.size);
 
-        auto device = context->devices->get(0);
+        auto device = context->devices[0];
         device->rtc->sync();
         auto pld = getPLD(device);
       
@@ -354,7 +358,7 @@ namespace BARNEY_NS {
                                world.comm));
       } else {
         std::vector<MPI_Request> requests;
-        for (auto device : *context->devices) {
+        for (auto device : context->devices) {
           device->rtc->sync();
           auto pld = getPLD(device);
           int myGID = device->globalRank();
@@ -409,7 +413,7 @@ namespace BARNEY_NS {
   
     void MPIAll2all::sendAndReceiveHits(bool needHitIDs)
     {
-      for (auto device : *context->devices) {
+      for (auto device : context->devices) {
         device->rtc->sync();
         auto pld = getPLD(device);
         __rtc_launch(device->rtc,
@@ -433,7 +437,7 @@ namespace BARNEY_NS {
       auto topo = context->topo;
 
       if (opt_mpi) {
-        auto device = context->devices->get(0);
+        auto device = context->devices[0];
         device->rtc->sync();
         auto pld = getPLD(device);
         int myGID = device->globalRank();
@@ -476,7 +480,7 @@ namespace BARNEY_NS {
                               world.comm));
       } else {
         std::vector<MPI_Request> requests;
-        for (auto device : *context->devices) {
+        for (auto device : context->devices) {
           device->rtc->sync();
           auto pld = getPLD(device);
           int myGID = device->globalRank();
@@ -534,7 +538,7 @@ namespace BARNEY_NS {
       auto topo = context->topo;
       int islandSize = context->topo->islandSize();
 
-      for (auto device : *context->devices) {
+      for (auto device : context->devices) {
         SetActiveGPU forDuration(device);
         PLD *pld = getPLD(device);
         int myRayCount = pld->savedOriginalRayCount;
@@ -560,12 +564,12 @@ namespace BARNEY_NS {
         device->rayQueue->traceAndShadeReadQueue.hitIDs = pld->savedOriginalHitIDs;
       }
 
-      for (auto device : *context->devices)
+      for (auto device : context->devices)
         device->rtc->sync();
     }
 
   
-    void MPIAll2all::traceRays(GlobalModel *model, uint32_t rngSeed, bool needHitIDs)
+    void MPIAll2all::traceRays(const std::vector<World *> &worlds, uint32_t rngSeed, bool needHitIDs)
     {
       double t0 = getCurrentTime();
       ensureAllOurQueuesAreLargeEnough();
@@ -573,7 +577,7 @@ namespace BARNEY_NS {
     
       sendAndReceiveRays();
     
-      traceAllReceivedRays(model,rngSeed,needHitIDs);
+      traceAllReceivedRays(worlds,rngSeed,needHitIDs);
     
       sendAndReceiveHits(needHitIDs);
       mergeReceivedHitsWithOriginalRays(needHitIDs);

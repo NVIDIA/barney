@@ -31,7 +31,7 @@ namespace BARNEY_NS {
         // const vec4f *vertexAttribute[5];
       };
     
-      Triangles(Context *context, DevGroup::SP devices);
+      Triangles(Device *device);
     
       /*! pretty-printer for printf-debugging */
       std::string toString() const override
@@ -40,7 +40,7 @@ namespace BARNEY_NS {
       // ------------------------------------------------------------------
       /*! @{ parameter set/commit interface */
       void commit() override;
-      void writeDD(Triangles::DD &dd, Device *device);
+      void writeDD(Triangles::DD &dd);
       bool setData(const std::string &member,
                    const Data::SP &value) override;
       /*! @} */

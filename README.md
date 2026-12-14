@@ -144,6 +144,9 @@ For MPI-based data-parallel rendering:
   requires a CUDA-aware MPI, for *building* this should not matter. We 
   typically develop under---and test with OpenMPI---4.1.6 or 5.0, but
   users have reported working with other MPI flavors such as  MPICH.
+  On startup barney tests whether MPI can transfer device memory; if the
+  last thing you see is `testing MPI transfer of device memory ...`
+  (without an `ok`) then your MPI is most likely not CUDA-aware.
 
 ## Building Barney
 

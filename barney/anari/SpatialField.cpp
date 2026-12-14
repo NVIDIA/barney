@@ -29,6 +29,28 @@ namespace BARNEY_NS {
       : Object(ANARI_SPATIAL_FIELD, s)
     {}
 
+    void SpatialField::commitRoi()
+    {
+      const float inf = std::numeric_limits<float>::infinity();
+      m_roi = getParam<box3>("roi", box3(math::float3(-inf), math::float3(inf)));
+    }
+
+    void SpatialField::setBarneyRoi(BNScalarField sf) const
+    {
+      bnSetVec(sf, "roi.lower", m_roi.lower);
+      bnSetVec(sf, "roi.upper", m_roi.upper);
+    }
+
+    box3 SpatialField::clipToRoi(const box3 &bounds) const
+    {
+      const box3 clipped(linalg::max(bounds.lower, m_roi.lower),
+                         linalg::min(bounds.upper, m_roi.upper));
+      for (int i = 0; i < 3; i++)
+        if (clipped.lower[i] > clipped.upper[i])
+          return box3{};
+      return clipped;
+    }
+
     SpatialField::~SpatialField()
     {
       cleanup();
@@ -88,6 +110,7 @@ namespace BARNEY_NS {
       m_data    = getParamObject<helium::Array3D>("data");
       m_origin  = getParam<helium::float3>("origin",  helium::float3(0.f));
       m_spacing = getParam<helium::float3>("spacing", helium::float3(1.f));
+      commitRoi();
       m_dims = m_data->size();
     }
 
@@ -135,6 +158,7 @@ namespace BARNEY_NS {
       bnSet3i(sf, "dims", dims.x, dims.y, dims.z);
       bnSetVec(sf, "gridOrigin", m_origin);
       bnSetVec(sf, "gridSpacing", m_spacing);
+      setBarneyRoi(sf);
       bnCommit(sf);
     }
 
@@ -158,7 +182,7 @@ namespace BARNEY_NS {
     box3 StructuredRegularField::bounds() const
     {
       return isValid()
-        ? box3(m_origin, m_origin + ((helium::float3(m_dims) - 1.f) * m_spacing))
+        ? clipToRoi(box3(m_origin, m_origin + ((helium::float3(m_dims) - 1.f) * m_spacing)))
         : box3{};
     }
  
@@ -173,6 +197,7 @@ namespace BARNEY_NS {
     void NanoVDBSpatialField::commitParameters()
     {
       m_filter = getParamString("filter", "linear");
+      commitRoi();
       m_data = getParamObject<Array1D>("data");
     }
   
@@ -290,6 +315,7 @@ namespace BARNEY_NS {
       bnSetData(sf, "data", bd.get());
       bnSet1i(sf, "filterMode", m_filter == "nearest"
           ? BN_TEXTURE_NEAREST : BN_TEXTURE_LINEAR);
+      setBarneyRoi(sf);
       bnCommit(sf);
       m_empty = false;
       m_valid = true;
@@ -320,7 +346,7 @@ namespace BARNEY_NS {
 
     box3 NanoVDBSpatialField::bounds() const
     {
-      return m_bounds;
+      return clipToRoi(m_bounds);
     }
   
     bool NanoVDBSpatialField::isValid() const
@@ -354,6 +380,7 @@ namespace BARNEY_NS {
       m_params.cellBegin      = getParamObject<helium::Array1D>("cell.begin");
       if (!m_params.cellBegin) // some older apps use "cell.index"
         m_params.cellBegin = getParamObject<helium::Array1D>("cell.index");
+      commitRoi();
     }
 
     void UnstructuredField::finalize()
@@ -518,6 +545,7 @@ namespace BARNEY_NS {
       bnSetData(sf, "index", m_bnData.indices);
       bnSetData(sf, "cell.index", m_bnData.elementOffsets);
       bnSetData(sf, "cell.type", m_bnData.cellType);
+      setBarneyRoi(sf);
       bnCommit(sf);
     }
 
@@ -532,7 +560,7 @@ namespace BARNEY_NS {
 
     box3 UnstructuredField::bounds() const
     {
-      return m_bounds;
+      return clipToRoi(m_bounds);
     }
 
     bool UnstructuredField::isValid() const
@@ -565,6 +593,7 @@ namespace BARNEY_NS {
       m_params.data = getParamObject<helium::Array1D>("data");
       m_params.origin = getParam<helium::float3>("origin", helium::float3(0.f));
       m_params.spacing = getParam<helium::float3>("spacing", helium::float3(1.f));
+      commitRoi();
     }
 
     void BlockStructuredField::finalize()
@@ -686,6 +715,7 @@ namespace BARNEY_NS {
       bnSetData(sf, "grid.offsets", m_bnData.blockOffsets);
       bnSetVec (sf, "gridOrigin",   m_params.origin);
       bnSetVec (sf, "gridSpacing",  m_params.spacing);
+      setBarneyRoi(sf);
       bnCommit(sf);
     }
 
@@ -700,7 +730,7 @@ namespace BARNEY_NS {
 
     box3 BlockStructuredField::bounds() const
     {
-      return m_bounds;
+      return clipToRoi(m_bounds);
     }
 
     // CustomSpatialField //

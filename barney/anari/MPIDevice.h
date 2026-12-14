@@ -21,6 +21,8 @@ namespace BARNEY_NS {
                               const std::vector<int> &gpuIDs);
       void initMPI() override;
       void deviceCommitParameters() override;
+      /*! same as the regular barney device, plus KHR_DATA_PARALLEL_MPI */
+      const char **extensions() override;
     
       /*! communicator to use for barney data-parallel rendering, set as
         a uint64_t. If set to 0, we'll use local rendering even if mpi

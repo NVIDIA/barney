@@ -80,8 +80,10 @@ namespace BARNEY_NS {
 
       box3 &insert(const box3 b)
       {
-        insert(b.lower);
-        insert(b.upper);
+        // note inserting b.lower and b.upper as points would produce an
+        // infinitely large box if b is empty
+        lower = linalg::min(lower, b.lower);
+        upper = linalg::max(upper, b.upper);
         return *this;
       }
     };

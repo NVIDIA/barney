@@ -37,6 +37,7 @@ inline __rtc_device bool hasEnvironment(
 inline __rtc_device int lightCount(const World::DD &w, const Renderer::DD &r)
 {
   return w.numQuadLights + w.numDirLights + w.numPointLights
+      + w.numSpotLights
       + int(hasEnvironment(w, r));
 }
 
@@ -91,6 +92,40 @@ inline __rtc_device bool sampleLights(Light::Sample &s,
     s.direction = delta / s.distance;
     s.radiance = light.radianceTowards(P) / d2;
     s.delta = true;
+  } else if ((index -= w.numPointLights) < w.numSpotLights) {
+    // spot light, or ring light (a spot light with a Lambertian disk or
+    // annulus as emitter)
+    const auto &light = w.spotLights[index];
+    vec3f lightP = light.position;
+    if (light.area > 0.f) {
+      // uniform sample on the (transformed) ring
+      const float rho = sqrtf(
+          light.innerFrac2 + random() * (1.f - light.innerFrac2));
+      const float phi = TWO_PI * random();
+      lightP = lightP + (rho * cosf(phi)) * light.du
+          + (rho * sinf(phi)) * light.dv;
+    }
+    const vec3f delta = lightP - P;
+    const float d2 = dot(delta, delta);
+    if (!(d2 > 0.f))
+      return false;
+    s.distance = sqrtf(d2);
+    s.direction = delta / s.distance;
+    const float cosine = -dot(light.axis, s.direction);
+    float profile = light.coneWeight(cosine);
+    if (light.lambertian)
+      profile *= fmaxf(cosine, 0.f);
+    if (!(profile > 0.f))
+      return false;
+    if (light.area > 0.f) {
+      // the ring's radiance is that along its axis; the Lambertian
+      // cosine is part of the area-to-solid-angle conversion
+      s.radiance = light.color * (light.emission * light.coneWeight(cosine));
+      s.pdf = d2 / (light.area * cosine);
+    } else {
+      s.radiance = light.color * (light.emission * profile / d2);
+      s.delta = true;
+    }
   } else {
     if (w.envMapLight.texture) {
       s = w.envMapLight.sample(random);
@@ -138,9 +173,12 @@ inline __rtc_device void bounce(const World::DD &world,
     return;
   }
   if (missed) {
+    // Only primary rays ever see the background, and an explicitly
+    // specified one takes precedence over the env map.
     fragment
       = (generation == 0)
-      ? (world.envMapLight.texture
+      ? (world.envMapLight.texture && world.envMapLight.visible
+         && !renderer.bgSpecified
          ? radianceFromEnv(world, renderer, ray)
          : state.miss.color)
       : state.throughput * radianceFromEnv(world, renderer, ray)

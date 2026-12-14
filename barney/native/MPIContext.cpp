@@ -27,24 +27,23 @@ namespace BARNEY_NS {
     WorkerTopo::SP
     MPIContext::makeTopo(const Comm &worldComm,
                          const Comm &workerComm,
-                         const std::vector<DataGroupDescriptor> &dataGroups)
+                         const std::vector<int> &gpuIDs,
+                         const std::vector<int> &dgIDs)
     {
       std::vector<WorkerTopo::Device> devices;
-      for (auto dg : dataGroups) {
-        for (auto gpuID : dg.gpuIDs) {
-          WorkerTopo::Device dev;
-          dev.local = devices.size();
-          dev.worker = workerComm.rank;
-          dev.worldRank = worldComm.rank;
-          dev.dataRank = dg.dataRank;
-          dev.hostNameHash = getHostNameHash();
-          dev.physicalDeviceHash = rtc::getPhysicalDeviceHash(gpuID);
-          devices.push_back(dev);
-        }
+      for (int lID=0;lID<gpuIDs.size();lID++) {
+        WorkerTopo::Device dev;
+        dev.local = (int)devices.size();
+        dev.worker = workerComm.rank;
+        dev.worldRank = worldComm.rank;
+        dev.dataRank = dgIDs[lID];
+        dev.hostNameHash = getHostNameHash();
+        dev.physicalDeviceHash = rtc::getPhysicalDeviceHash(gpuIDs[lID]);
+        devices.push_back(dev);
       }
       int myCount = devices.size();
       int allCount = worldComm.allReduceAdd(myCount);
-
+      
       std::vector<WorkerTopo::Device> allDevices(allCount);
       worldComm.allGather(allDevices.data(),
                           devices.data(),
@@ -59,17 +58,23 @@ namespace BARNEY_NS {
     }
 
   
-    inline bool isPassiveNode(const std::vector<DataGroupDescriptor> &dataGroups)
-    { return dataGroups.size() == 1 && dataGroups[0].dataRank == -1; }
+    inline bool isPassiveNode(const std::vector<int> &dgIDs)
+    { return dgIDs.size() == 1 && dgIDs[0] == -1; }
   
     MPIContext::MPIContext(const Comm &worldComm,
                            const Comm &workerComm,
-                           const std::vector<DataGroupDescriptor> &dataGroups)
-      : Context(dataGroups,makeTopo(worldComm,workerComm,dataGroups)),
+                           const std::vector<int> &gpuIDs,
+                           const std::vector<int> &dgIDs)
+      : Context(gpuIDs,dgIDs,
+                makeTopo(worldComm,workerComm,gpuIDs,dgIDs)),
         world(worldComm),
         workers(workerComm)
     {
       bool dbg = FromEnv::logConfig;
+      
+      // do this before anything else gets to send any device data
+      testDeviceMemoryMPI();
+      
       if (FromEnv::enabled("two-stage") || FromEnv::enabled("two_stage")) {
         std::cout << "ENABLING TwoStage!" << std::endl;
         globalTraceImpl = new TwoStage(this);
@@ -81,40 +86,114 @@ namespace BARNEY_NS {
       }
     }
   
+    void MPIContext::testDeviceMemoryMPI()
+    {
+      if (world.rank == 0)
+        std::cout << "#bn.mpi: testing MPI transfer of device memory ... "
+                  << "(if this is the last message you see, then your MPI "
+                  << "cannot access this backend's device memory; "
+                  << "e.g., cuda/optix backends require a CUDA-aware MPI)"
+                  << std::endl;
+      // make sure the message is out before any rank can crash
+      world.barrier();
+
+      // each device sends to the next device in the (global) list of
+      // devices, and receives from the previous one. Devices are
+      // sorted by rank, so every rank both sends to and receives from
+      // another rank.
+      const int numInts    = 256;
+      const size_t numBytes = numInts*sizeof(int);
+      const int numGlobal  = (int)topo->allDevices.size();
+      const int numLocal   = (int)devices.size();
+      auto patternOf = [](int globalRank, int i) -> int
+      { return 0x1234567 ^ (globalRank*numInts+i); };
+
+      std::vector<int *> sendBufs(numLocal), recvBufs(numLocal);
+      std::vector<MPI_Request> requests(2*numLocal);
+      std::vector<int> host(numInts);
+      for (int i=0;i<numLocal;i++) {
+        auto device = devices[i];
+        SetActiveGPU forDuration(device);
+        sendBufs[i] = (int *)device->rtc->allocMem(numBytes);
+        recvBufs[i] = (int *)device->rtc->allocMem(numBytes);
+        for (int j=0;j<numInts;j++)
+          host[j] = patternOf(device->globalRank(),j);
+        device->rtc->copy(sendBufs[i],host.data(),numBytes);
+        // clear, so we can't mistake stale memory for received data
+        device->rtc->memsetAsync(recvBufs[i],0,numBytes);
+        device->rtc->sync();
+      }
+
+      // messages are tagged with the sender's local device index
+      for (int i=0;i<numLocal;i++) {
+        auto device = devices[i];
+        SetActiveGPU forDuration(device);
+        const int myID = device->globalRank();
+        const auto &from = topo->allDevices[(myID+numGlobal-1)%numGlobal];
+        const auto &to   = topo->allDevices[(myID+1)%numGlobal];
+        world.recv(from.worldRank,from.local,
+                   recvBufs[i],numInts,requests[2*i+0]);
+        world.send(to.worldRank,device->localRank(),
+                   sendBufs[i],numInts,requests[2*i+1]);
+      }
+      BN_MPI_CALL(Waitall((int)requests.size(),requests.data(),
+                          MPI_STATUSES_IGNORE));
+
+      int allGood = 1;
+      for (int i=0;i<numLocal;i++) {
+        auto device = devices[i];
+        SetActiveGPU forDuration(device);
+        const int fromID = (device->globalRank()+numGlobal-1)%numGlobal;
+        device->rtc->copy(host.data(),recvBufs[i],numBytes);
+        for (int j=0;j<numInts;j++)
+          if (host[j] != patternOf(fromID,j)) allGood = 0;
+        device->rtc->freeMem(sendBufs[i]);
+        device->rtc->freeMem(recvBufs[i]);
+      }
+
+      // collective, so all ranks agree on the outcome (and nobody gets
+      // past this point before everybody is done)
+      if (!world.allReduceMin(allGood))
+        throw std::runtime_error
+          ("#bn.mpi: MPI transfer of device memory produced wrong data - "
+           "is this MPI able to access this backend's device memory "
+           "(e.g., CUDA-aware)?");
+      if (world.rank == 0)
+        std::cout << "#bn.mpi: testing MPI transfer of device memory ... ok"
+                  << std::endl;
+    }
+  
     /*! create a frame buffer object suitable to this context */
     std::shared_ptr<FrameBuffer>
     MPIContext::createFrameBuffer()
     {
-      return std::make_shared<DistFB>(this,devices);
+      return std::make_shared<DistFB>(this);
     }
 
     /*! returns how many rays are active in all ray queues, across all
       devices and, where applicable, across all ranks */
     int MPIContext::numRaysActiveGlobally()
     {
-      assert(isActiveWorker);
       return workers.allReduceAdd(numRaysActiveLocally());
     }
 
   
-    void MPIContext::render(Renderer    *renderer,
-                            GlobalModel *model,
+    void MPIContext::render(const std::vector<Renderer *> &renderers,
+                            const std::vector<World *> &worlds,
                             Camera      *camera,
                             FrameBuffer *_fb)
     {
-      auto _context = this;
       DistFB *fb = (DistFB *)_fb;
 
       // iw - todo check perf impact of this; check if a allgather and
       // local reduce would be faster
       int lowest_accumID = workers.allReduceMin((int)fb->accumID);
-      if (lowest_accumID == 0 && fb->accumID != 0)
+      if (lowest_accumID == 0 && fb->accumID != 0) {
         fb->resetAccumulation();
-  
-      if (isActiveWorker) {
-        renderTiles(renderer,model,camera,fb);
-        finalizeTiles(fb);
       }
+  
+      renderTiles(renderers,worlds,camera,fb);
+      finalizeTiles(fb);
       fb->finalizeFrame();
     }
 
@@ -146,9 +225,9 @@ namespace BARNEY_NS {
                                int numGPUs,
                                const int *gpuIDs)
   {
-    assert(numGPUs >= numDataGroupsOnThisContext);
+    assert(dataRanksOnThisContext);
     assert(gpuIDs);
-    assert((numGPUs % numDataGroupsOnThisContext) == 0);
+    assert(numGPUs == numDataGroupsOnThisContext);
     FromEnv::init();
     for (int i=0;i<numGPUs;i++)
       assert(gpuIDs[i] >= 0);
@@ -182,22 +261,16 @@ namespace BARNEY_NS {
         ("no phyical devices for this type of rtc backend");
     assert(numPhysicalGPUs > 0);
     
-    std::vector<DataGroupDescriptor>
-      dataGroupsOnThisContext(numDataGroupsOnThisContext);
-    for (int ldgIdx=0;ldgIdx<numDataGroupsOnThisContext;ldgIdx++) {
-      auto &ldg = dataGroupsOnThisContext[ldgIdx];
-      ldg.dataRank = dataRanksOnThisContext[ldgIdx];
-    }
+    std::vector<int> _gpuIDs;
+    std::vector<int> _dgIDs;
+    for (int i=0;i<numGPUs;i++)
+      _gpuIDs.push_back(gpuIDs[i]);
+    for (int i=0;i<numGPUs;i++)
+      _dgIDs.push_back(dataRanksOnThisContext[i]);
 
-    for (int i=0;i<numGPUs;i++) {
-      auto &ldg = dataGroupsOnThisContext[i%numDataGroupsOnThisContext];
-      int gpuID = gpuIDs[i];
-      assert(gpuID >= 0);
-      ldg.gpuIDs.push_back(gpuID);
-    }
     Comm workers
-      = world.split(!isPassiveNode(dataGroupsOnThisContext));
-    return (BNContext)new MPIContext(world,workers,dataGroupsOnThisContext);
+      = world.split(!isPassiveNode(_dgIDs));
+    return (BNContext)new MPIContext(world,workers,_gpuIDs,_dgIDs);
   }
 
 }

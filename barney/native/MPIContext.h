@@ -17,20 +17,22 @@ namespace BARNEY_NS {
     {
       MPIContext(const Comm &worldComm,
                  const Comm &workersComm,
-                 const std::vector<DataGroupDescriptor> &dataGroupsOnThisContext);
+                 const std::vector<int> &gpuIDs,
+                 const std::vector<int> &dataGroups);
       virtual ~MPIContext();
     
       static WorkerTopo::SP
       makeTopo(const Comm &worldComm,
                const Comm &workersComm,
-               const std::vector<DataGroupDescriptor> &dataGroups);
+               const std::vector<int> &gpuIDs,
+               const std::vector<int> &dataGroups);
     
       /*! create a frame buffer object suitable to this context */
       std::shared_ptr<FrameBuffer>
       createFrameBuffer() override;
 
-      void render(Renderer    *renderer,
-                  GlobalModel *model,
+      void render(const std::vector<Renderer *> &renderers,
+                  const std::vector<World *> &worlds,
                   Camera      *camera,
                   FrameBuffer *fb) override;
 
@@ -49,6 +51,17 @@ namespace BARNEY_NS {
       int myRank() override { return world.rank; }
       int mySize() override { return world.size; }
     
+      /*! start-up 'handshake' that sends a tiny bit of device memory
+        between all ranks, to make sure that the MPI we are running
+        with can actually do that (eg, for the cuda/optix backends,
+        that it is cuda-aware). 'Device' memory here means whatever
+        rtc::Device::allocMem() returns for the given backend. If MPI
+        cannot handle that kind of memory it will typically crash
+        right in the send/recv, so this prints a message _before_
+        doing so. Collective across all ranks in 'world'; throws (on
+        all ranks) if data did not arrive correctly. */
+      void testDeviceMemoryMPI();
+
       int gpusPerWorker;
 
       int numWorkers() const { return workers.size; }

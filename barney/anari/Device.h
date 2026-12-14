@@ -110,9 +110,16 @@ namespace BARNEY_NS {
                                       const std::vector<int> &gpuIDs);
       virtual void initMPI() { /* nothing by default, mpidev can override */};
 
+      /*! null-terminated list of extensions this device supports;
+          built once, from extensionList() */
       const char **extensions() override;
 
     protected:
+      /*! the extensions a regular barney device on this backend
+          supports, without terminating nullptr; derived devices start
+          from this and add their own */
+      static std::vector<const char *> extensionList();
+
       void initDevice();
       void deviceCommitParameters() override;
       int deviceGetProperty(const char *name,
@@ -129,12 +136,6 @@ namespace BARNEY_NS {
           might use more than one gpu).  */
       int m_cudaDevice = -1;
       int m_dataGroupID = -1;
-      /*! allows the app to say "use as many gpus as you can find", without */
-      // #if BARNEY_MPI
-      //     int m_enable_multiGPU = 0;
-      // #else
-      int m_enable_multiGPU = 1;
-      // #endif
       const std::string deviceType = "default";
       bool hasBeenCommitted = false;
       BarneyDevice *tetherDevice = 0;
