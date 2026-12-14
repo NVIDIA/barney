@@ -61,6 +61,11 @@ namespace BARNEY_NS {
       MCGrid::SP getMCs()
       { if (!mcGrid) mcGrid = buildMCs(); return mcGrid; }
 
+      /*! drop the cached macro cells; called by every field's commit(),
+        so that changed scalar values get new value ranges at the next group
+        build instead of stale ones */
+      void invalidateMCs() { mcGrid.reset(); }
+
       /*! create, fill, and return a macrocell grid for this field */
       virtual MCGrid::SP buildMCs();
 

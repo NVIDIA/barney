@@ -137,6 +137,10 @@ namespace BARNEY_NS {
         return;
       if (!volume->sf->mcGrid || !volume->sf->mcGrid->built())
         return;
+      if (majorantsGrid->mcGrid != volume->sf->mcGrid)
+        // field re-committed since the last build: the next group build
+        // creates new majorants
+        return;
       majorantsGrid->computeMajorants(volume);
       refreshDeviceData();
     }
@@ -161,10 +165,11 @@ namespace BARNEY_NS {
     template<typename SFSampler>
     void MCVolumeAccel<SFSampler>::build(bool full_rebuild) 
     {
-      if (!majorantsGrid) {
-        auto mcGrid = volume->sf->getMCs();
+      auto mcGrid = volume->sf->getMCs();
+      if (!majorantsGrid || majorantsGrid->mcGrid != mcGrid)
+        // first build, or the field was re-committed and has new macro
+        // cells: majorants must refer to those, not the cached ones
         majorantsGrid = std::make_shared<MajorantsGrid>(mcGrid);
-      }
       majorantsGrid->computeMajorants(volume);
       sfSampler->build();
     

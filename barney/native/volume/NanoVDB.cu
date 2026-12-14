@@ -195,6 +195,7 @@ namespace BARNEY_NS {
     // ==================================================================
     void NanoVDBData::commit() 
     {
+      invalidateMCs();
       // Data might not be aligned, make sure we get something that works for
       // nanovdb.
       size_t numBytes = data->size();

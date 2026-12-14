@@ -292,6 +292,7 @@ namespace BARNEY_NS {
       assert(perBlock.dims);
       assert(perBlock.levels);
       assert(perBlock.offsets);
+      invalidateMCs();
 
       numBlocks = (int)perBlock.origins->count;
       assert(numBlocks > 0);

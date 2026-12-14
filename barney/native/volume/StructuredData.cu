@@ -174,6 +174,7 @@ namespace BARNEY_NS {
     // ==================================================================
     void StructuredData::commit() 
     {
+      invalidateMCs();
       worldBounds.lower = gridOrigin;
       worldBounds.upper = gridOrigin + gridSpacing * vec3f(numCells);
     }
