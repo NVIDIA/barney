@@ -51,6 +51,17 @@ namespace BARNEY_NS {
       int myRank() override { return world.rank; }
       int mySize() override { return world.size; }
     
+      /*! start-up 'handshake' that sends a tiny bit of device memory
+        between all ranks, to make sure that the MPI we are running
+        with can actually do that (eg, for the cuda/optix backends,
+        that it is cuda-aware). 'Device' memory here means whatever
+        rtc::Device::allocMem() returns for the given backend. If MPI
+        cannot handle that kind of memory it will typically crash
+        right in the send/recv, so this prints a message _before_
+        doing so. Collective across all ranks in 'world'; throws (on
+        all ranks) if data did not arrive correctly. */
+      void testDeviceMemoryMPI();
+
       int gpusPerWorker;
 
       int numWorkers() const { return workers.size; }

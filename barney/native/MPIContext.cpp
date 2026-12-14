@@ -71,6 +71,10 @@ namespace BARNEY_NS {
         workers(workerComm)
     {
       bool dbg = FromEnv::logConfig;
+      
+      // do this before anything else gets to send any device data
+      testDeviceMemoryMPI();
+      
       if (FromEnv::enabled("two-stage") || FromEnv::enabled("two_stage")) {
         std::cout << "ENABLING TwoStage!" << std::endl;
         globalTraceImpl = new TwoStage(this);
@@ -80,6 +84,83 @@ namespace BARNEY_NS {
       } else {
         globalTraceImpl = new RQSMPI(this);
       }
+    }
+  
+    void MPIContext::testDeviceMemoryMPI()
+    {
+      if (world.rank == 0)
+        std::cout << "#bn.mpi: testing MPI transfer of device memory ... "
+                  << "(if this is the last message you see, then your MPI "
+                  << "cannot access this backend's device memory; "
+                  << "e.g., cuda/optix backends require a CUDA-aware MPI)"
+                  << std::endl;
+      // make sure the message is out before any rank can crash
+      world.barrier();
+
+      // each device sends to the next device in the (global) list of
+      // devices, and receives from the previous one. Devices are
+      // sorted by rank, so every rank both sends to and receives from
+      // another rank.
+      const int numInts    = 256;
+      const size_t numBytes = numInts*sizeof(int);
+      const int numGlobal  = (int)topo->allDevices.size();
+      const int numLocal   = (int)devices.size();
+      auto patternOf = [](int globalRank, int i) -> int
+      { return 0x1234567 ^ (globalRank*numInts+i); };
+
+      std::vector<int *> sendBufs(numLocal), recvBufs(numLocal);
+      std::vector<MPI_Request> requests(2*numLocal);
+      std::vector<int> host(numInts);
+      for (int i=0;i<numLocal;i++) {
+        auto device = devices[i];
+        SetActiveGPU forDuration(device);
+        sendBufs[i] = (int *)device->rtc->allocMem(numBytes);
+        recvBufs[i] = (int *)device->rtc->allocMem(numBytes);
+        for (int j=0;j<numInts;j++)
+          host[j] = patternOf(device->globalRank(),j);
+        device->rtc->copy(sendBufs[i],host.data(),numBytes);
+        // clear, so we can't mistake stale memory for received data
+        device->rtc->memsetAsync(recvBufs[i],0,numBytes);
+        device->rtc->sync();
+      }
+
+      // messages are tagged with the sender's local device index
+      for (int i=0;i<numLocal;i++) {
+        auto device = devices[i];
+        SetActiveGPU forDuration(device);
+        const int myID = device->globalRank();
+        const auto &from = topo->allDevices[(myID+numGlobal-1)%numGlobal];
+        const auto &to   = topo->allDevices[(myID+1)%numGlobal];
+        world.recv(from.worldRank,from.local,
+                   recvBufs[i],numInts,requests[2*i+0]);
+        world.send(to.worldRank,device->localRank(),
+                   sendBufs[i],numInts,requests[2*i+1]);
+      }
+      BN_MPI_CALL(Waitall((int)requests.size(),requests.data(),
+                          MPI_STATUSES_IGNORE));
+
+      int allGood = 1;
+      for (int i=0;i<numLocal;i++) {
+        auto device = devices[i];
+        SetActiveGPU forDuration(device);
+        const int fromID = (device->globalRank()+numGlobal-1)%numGlobal;
+        device->rtc->copy(host.data(),recvBufs[i],numBytes);
+        for (int j=0;j<numInts;j++)
+          if (host[j] != patternOf(fromID,j)) allGood = 0;
+        device->rtc->freeMem(sendBufs[i]);
+        device->rtc->freeMem(recvBufs[i]);
+      }
+
+      // collective, so all ranks agree on the outcome (and nobody gets
+      // past this point before everybody is done)
+      if (!world.allReduceMin(allGood))
+        throw std::runtime_error
+          ("#bn.mpi: MPI transfer of device memory produced wrong data - "
+           "is this MPI able to access this backend's device memory "
+           "(e.g., CUDA-aware)?");
+      if (world.rank == 0)
+        std::cout << "#bn.mpi: testing MPI transfer of device memory ... ok"
+                  << std::endl;
     }
   
     /*! create a frame buffer object suitable to this context */
