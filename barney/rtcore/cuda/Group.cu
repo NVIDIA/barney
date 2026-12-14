@@ -156,7 +156,13 @@ namespace BARNEY_NS {
       // ------------------------------------------------------------------
       // create and upload instance records
       // ------------------------------------------------------------------
-      int numInstances = groups.size();
+      // if no group has any prims there's nothing to trace, and the
+      // builder can't handle an input whose boxes are all empty; treat
+      // this the same as having no instances at all.
+      bool anyPrims = false;
+      for (auto group : groups)
+        if (((GeomGroup*)group)->numPrims > 0) anyPrims = true;
+      int numInstances = anyPrims ? (int)groups.size() : 0;
       std::vector<InstanceRecord> h_instances(numInstances);
       for (int instID=0;instID<numInstances;instID++) {
         auto &inst = h_instances[instID];
