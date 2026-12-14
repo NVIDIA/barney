@@ -27,8 +27,12 @@ namespace BARNEY_NS {
       struct DD {
         /*! world bounds, CLIPPED TO DOMAIN (if non-empty domain is present!) */
         box3f                worldBounds;
+        /*! worldBounds, clipped to the field's region of interest (if
+          set). This is what accels have to restrict their rays to;
+          worldBounds still describes the un-clipped field */
+        box3f                clipBounds;
       };
-      DD getDD() const { return { worldBounds }; }
+      DD getDD() const { return { worldBounds, getClipBounds() }; }
     
       SpatialField(Device *device,
                   // Context *context,
@@ -60,8 +64,24 @@ namespace BARNEY_NS {
       /*! create, fill, and return a macrocell grid for this field */
       virtual MCGrid::SP buildMCs();
 
+      /*! @{ parameter set/commit interface; "roi.lower" and
+        "roi.upper" specify the region of interest */
+      bool set3f(const std::string &member, const vec3f &value) override;
+      /*! @} */
+
+      /*! the part of worldBounds that is inside the region of
+        interest; a single point if there is no overlap */
+      box3f getClipBounds() const;
+
       MCGrid::SP  mcGrid;
       box3f       worldBounds;
+
+      /*! region of interest, in the field's object space (ie, same
+        space as worldBounds): anything outside this box gets clipped
+        away. This only clips _where_ the field gets sampled, samples
+        inside the box can still interpolate values from outside of
+        it. Default is unbounded */
+      box3f       roi = box3f(vec3f(-BARNEY_INF),vec3f(+BARNEY_INF));
     
       /*! a clipping box used to restrict whatever primitives the volume
         may be made up to down to a specific 3d box. e.g., if there's

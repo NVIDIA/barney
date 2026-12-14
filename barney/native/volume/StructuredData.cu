@@ -125,6 +125,7 @@ namespace BARNEY_NS {
     bool StructuredData::set3f(const std::string &member,
                                const vec3f &value) 
     {
+      if (SpatialField::set3f(member,value)) return true;
       if (member == "gridOrigin") {
         gridOrigin = value;
         return true;

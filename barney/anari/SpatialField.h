@@ -47,6 +47,19 @@ namespace BARNEY_NS {
       virtual bool isEmpty() const { return false; }
 
       BNScalarField m_bnField = 0;
+
+    protected:
+      /*! @{ helpers for the 'roi' parameter, for those subtypes that
+        support it */
+      void commitRoi();
+      void setBarneyRoi(BNScalarField sf) const;
+      /*! clips given bounds to the roi; returns an empty box if they
+        do not overlap */
+      box3 clipToRoi(const box3 &bounds) const;
+      /*! @} */
+
+      /*! region of interest, in object space; default is unbounded */
+      box3 m_roi;
     };
 
     // Subtypes ///////////////////////////////////////////////////////////////////

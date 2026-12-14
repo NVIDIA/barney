@@ -21,6 +21,20 @@ https://registry.khronos.org/ANARI/specs/1.0/ANARI-1.0.html).
   resolution and uses the OptiX AI upscaler (UPSCALE2X) for
   full-resolution output. Requires OptiX 8+ and NVIDIA RTX GPU.
 
+## Spatial Fields
+
+### Region of Interest (`structuredRegular`, `nanovdb`, `unstructured`, `blockStructured`)
+
+- `box3 roi` (`ANARI_FLOAT32_BOX3`, default: unbounded) : clips the
+  field - and any volume or iso-surface using it - to the given box.
+  The box is in the field's object space, ie, after the field's own
+  `origin`/`spacing` (or NanoVDB grid transform) have been applied,
+  but before any instance transform. This only restricts where the
+  field gets sampled: samples inside the box still interpolate values
+  that lie outside of it. World, group, etc bounds shrink to the
+  box, too. Apps can check for this through the
+  `ANARI_VISRTX_SPATIAL_FIELD_REGION_OF_INTEREST` extension.
+
 ## Lights (`bnLightCreate(<subtype>)`)
 
 ### Environment Map/HDRI Light (`hdri`)
