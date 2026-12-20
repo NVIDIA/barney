@@ -13,6 +13,7 @@ option(BARNEY_BACKEND_OPTIX  "Build OptiX Backend"         ON)
 option(BARNEY_BACKEND_HIP    "Build HIP Backend"           OFF)
 option(BARNEY_BACKEND_HIPRT  "Build HIPRT Backend"         OFF)
 option(BARNEY_MPI            "Enable MPI Support"          OFF)
+option(BARNEY_TEST_GALAXY    "Enable experimental 'Galaxy' global trace (MPI, CUDA backend only)" OFF)
 # by default the CPU backend builds embree from submodules/embree
 # (statically, in its own namespace); this uses an installed embree
 # (>= 4.4) instead
@@ -207,6 +208,11 @@ if (BARNEY_MPI)
   endif()
 endif()
 
+if (BARNEY_TEST_GALAXY AND NOT BARNEY_MPI)
+  message(WARNING "#barney: BARNEY_TEST_GALAXY requires BARNEY_MPI; disabling galaxy")
+  set(BARNEY_TEST_GALAXY OFF)
+endif()
+
 
 # ==================================================================
 # actual build config
@@ -214,6 +220,11 @@ endif()
 
 add_library(barney_config INTERFACE)
 target_link_libraries(barney_config INTERFACE anari::helium)
+if (BARNEY_TEST_GALAXY)
+  # note: galaxy only gets enabled for the cuda backend, see
+  # BARNEY_GALAXY in barney-common.h
+  target_compile_definitions(barney_config INTERFACE BARNEY_TEST_GALAXY=1)
+endif()
 target_include_directories(barney_config INTERFACE
   $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}>
   $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/3rdParty/glm/include/>

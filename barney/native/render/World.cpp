@@ -218,6 +218,9 @@ namespace BARNEY_NS {
         device->rtc->freeGroup(instanceGroup);
         instanceGroup = 0;
       }
+#if BARNEY_GALAXY
+      updateGalaxyBounds();
+#endif
     }
 
     void World::setInstanceAttributes(const std::string &which,
@@ -370,6 +373,9 @@ namespace BARNEY_NS {
       
       instanceGroup->setTransforms(rtcTransforms);
       instanceGroup->refitAccel();
+#if BARNEY_GALAXY
+      updateGalaxyBounds();
+#endif
     }
 
     void World::updateWholeWaveInstances()
@@ -409,7 +415,24 @@ namespace BARNEY_NS {
                                            rtcTransforms);
       if (instanceGroup)
         instanceGroup->buildAccel();
+#if BARNEY_GALAXY
+      updateGalaxyBounds();
+#endif
     }
+
+#if BARNEY_GALAXY
+    void World::updateGalaxyBounds()
+    {
+      bounds = box3f();
+      for (int i=0;i<(int)instances.groups.size();i++) {
+        Group *group = instances.groups[i].get();
+        if (!group || group->bounds.empty())
+          continue;
+        bounds.extend(xfmBounds(instances.xfms[i],group->bounds));
+      }
+      galaxy_dirty = true;
+    }
+#endif
     
   } // ::BARNEY_NS::native
 } // ::BARNEY_NS

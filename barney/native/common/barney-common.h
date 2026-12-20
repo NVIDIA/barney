@@ -7,6 +7,15 @@
 #include "barney_rtc.h"
 #include "rtcore/common/rtcore-common.h"
 #include "native/include/barney.h"
+
+/*! experimental 'galaxy' global trace: only if enabled in cmake
+    (BARNEY_TEST_GALAXY), and only for the cuda backend (it uses the
+    cuda backend's group bounds) */
+#if defined(BARNEY_TEST_GALAXY) && BARNEY_TEST_GALAXY && BARNEY_RTC_CUDA
+# define BARNEY_GALAXY 1
+#else
+# define BARNEY_GALAXY 0
+#endif
  
 namespace BARNEY_NS {
   namespace native {

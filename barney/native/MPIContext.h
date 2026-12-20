@@ -65,6 +65,13 @@ namespace BARNEY_NS {
       int gpusPerWorker;
 
       int numWorkers() const { return workers.size; }
+
+#if BARNEY_GALAXY
+      /*! world bounds of every worker rank (indexed by rank in
+          'workers'), for the 'galaxy' global trace; re-exchanged in
+          render() whenever any rank's world changed */
+      std::vector<box3f> galaxyRankBounds;
+#endif
     
       Comm world;
       Comm workers;

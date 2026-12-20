@@ -168,6 +168,20 @@ namespace BARNEY_NS {
           if (volume && volume->wholeWaveKernel)
             generatedWholeWaveKernels.push_back(volume->wholeWaveKernel);
       }
+#if BARNEY_GALAXY
+      // ==================================================================
+      // bounds of everything we built, for the 'galaxy' global trace
+      // ==================================================================
+      bounds = box3f();
+      for (auto group : { rtc.userGeomGroup,
+                          rtc.triangleGeomGroup,
+                          rtc.volumeGeomsGroup })
+        if (group)
+          bounds.extend(group->getBounds());
+      for (auto group : rtc.volumeGroups)
+        if (group)
+          bounds.extend(group->getBounds());
+#endif
     }
 
   }

@@ -21,6 +21,10 @@ namespace BARNEY_NS {
       virtual void refitAccel() { buildAccel(); }
       virtual void setTransforms(const std::vector<affine3f> &) {}
       AccelHandle getDD() const { return (AccelHandle)d_accel; }
+      /*! returns the (object-space) bounding box of everything in
+          this group, read from the root of its bvh; empty if the
+          group hasn't been built yet, or contains no prims */
+      box3f getBounds() const;
 
       Device *const device;
       void *d_accel = 0;

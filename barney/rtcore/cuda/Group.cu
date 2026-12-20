@@ -32,6 +32,18 @@ namespace BARNEY_NS {
         BARNEY_CUDA_CALL_NOTHROW(Free(bvhNodes));
     }
 
+    box3f Group::getBounds() const
+    {
+      box3f bounds;
+      if (!bvhNodes)
+        return bounds;
+      SetActiveGPU forDuration(device);
+      cuBQL::bvh3f::Node root;
+      BARNEY_CUDA_CALL(Memcpy(&root,bvhNodes,sizeof(root),cudaMemcpyDefault));
+      (cuBQL::box3f&)bounds = root.bounds;
+      return bounds;
+    }
+
     InstanceGroup::InstanceGroup(Device *device,
                                  const std::vector<Group *>  &groups,
                                  const std::vector<int>      &instanceIDs,

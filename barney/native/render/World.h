@@ -87,6 +87,21 @@ namespace BARNEY_NS {
         return rtc::getAccelHandle(instanceGroup);
       }
       
+#if BARNEY_GALAXY
+      /*! set whenever this world's instance group (tlas) changes -
+          ie, gets rebuilt, refit, or freed; the 'galaxy' global
+          trace then has to re-exchange all ranks' world bounds. the
+          galaxy code clears this once it has done that */
+      bool  galaxy_dirty = true;
+      /*! world-space bounds of all instances, computed from the
+          instanced groups' bounds whenever the tlas changes.
+          whole-wave instances are not (yet) included */
+      box3f bounds;
+      /*! recompute 'bounds' from the current instances, and mark the
+          world as galaxy_dirty */
+      void updateGalaxyBounds();
+#endif
+
       PODData::SP instanceAttributes[5];
       PODData::SP instanceUserIDs;
       

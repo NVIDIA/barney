@@ -9,6 +9,8 @@
 #include "barney/native/globalTrace/RQSMPI.h"
 #include "barney/native/globalTrace/All2all.h"
 #include "barney/native/globalTrace/TwoStage.h"
+#include "barney/native/globalTrace/Galaxy.h"
+#include "barney/native/render/World.h"
 
 #if 0
 # define LOG_API_ENTRY std::cout << OWL_TERMINAL_BLUE << "#bn: " << __FUNCTION__ << OWL_TERMINAL_DEFAULT << std::endl;
@@ -82,7 +84,12 @@ namespace BARNEY_NS {
         std::cout << "ENABLING ALL2ALL!" << std::endl;
         globalTraceImpl = new MPIAll2all(this);
       } else {
+#if BARNEY_GALAXY
+        std::cout << "ENABLING Galaxy!" << std::endl;
+        globalTraceImpl = new Galaxy(this);
+#else
         globalTraceImpl = new RQSMPI(this);
+#endif
       }
     }
   
@@ -191,6 +198,33 @@ namespace BARNEY_NS {
       if (lowest_accumID == 0 && fb->accumID != 0) {
         fb->resetAccumulation();
       }
+
+#if BARNEY_GALAXY
+      // ------------------------------------------------------------------
+      // galaxy: if any rank's world changed, have every rank tell
+      // every other rank its (new) world bounds
+      // ------------------------------------------------------------------
+      {
+        int anyDirtyHere = 0;
+        for (auto world : worlds)
+          if (world && world->galaxy_dirty) anyDirtyHere = 1;
+        const int anyDirty = workers.allReduceMax(anyDirtyHere);
+        if (anyDirty || (int)galaxyRankBounds.size() != workers.size) {
+          box3f ourBounds;
+          for (auto world : worlds)
+            if (world) ourBounds.extend(world->bounds);
+          galaxyRankBounds.resize(workers.size);
+          workers.allGather(galaxyRankBounds.data(),&ourBounds,
+                            1,sizeof(ourBounds));
+          for (auto world : worlds)
+            if (world) world->galaxy_dirty = false;
+          if (FromEnv::logConfig)
+            for (int r=0;r<workers.size;r++)
+              std::cout << "#bn.galaxy(" << workers.rank << "): bounds of rank "
+                        << r << " = " << galaxyRankBounds[r] << std::endl;
+        }
+      }
+#endif
   
       renderTiles(renderers,worlds,camera,fb);
       finalizeTiles(fb);
