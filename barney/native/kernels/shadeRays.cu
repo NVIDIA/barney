@@ -36,7 +36,11 @@ namespace BARNEY_NS {
       if (tid >= rayQueue.currentGen.numActive)
         return;
       HitIDs   *hitIDs = rayQueue.currentGen.hitIDs;
-      Ray       ray    = rayQueue.currentGen.rays[tid];
+      /* shading still operates on merged rays; build one from this
+         ray and the hit that trace found for it */
+      MergedRay ray
+        = makeMergedRay(rayQueue.currentGen.rays[tid],
+                        rayQueue.currentGen.hits[tid]);
       PathState state  = rayQueue.currentGen.states[tid];
       /*! value to be written into the alpha channel; this is only
           needed for generation==0, as only this generation will ever
@@ -55,7 +59,7 @@ namespace BARNEY_NS {
         : vec3f(0.f);
       /*! what we write to / add to the color channel */
       vec3f fragment(0.f);
-      Ray shadowRay;
+      MergedRay shadowRay;
       PathState shadowState;
       shadowRay.tMax = -1.f;
       /* for any given input ray ('ray') this can generate: a)
@@ -87,13 +91,13 @@ namespace BARNEY_NS {
         /* write shadow ray to output queue, but only if valid */
         if (haveShadowRay) {
           /* no need to write hitIDs, shadow rays never write those anyway */
-          rayQueue.nextGen.rays[writePos]   = shadowRay;
+          rayQueue.nextGen.rays[writePos]   = getRay(shadowRay);
           rayQueue.nextGen.states[writePos] = shadowState;
           ++writePos;
         }
         /* write bounce ray to output queue, but only if valid */
         if (ray.tMax > 0.f) {
-          rayQueue.nextGen.rays[writePos]   = ray;
+          rayQueue.nextGen.rays[writePos]   = getRay(ray);
           rayQueue.nextGen.states[writePos] = state;
         }
       }

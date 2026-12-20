@@ -120,6 +120,18 @@ namespace BARNEY_NS {
                      sendReq);
         allRequests.push_back(sendReq);
         allRequests.push_back(recvReq);
+        workers.recv(recvWorkerRank,
+                     recvWorkerLocal,
+                     device->rayQueue->receiveAndShadeWriteQueue.hits,
+                     numIncoming[device->localRank()],
+                     recvReq);
+        workers.send(sendWorkerRank,
+                     sendWorkerLocal,
+                     device->rayQueue->traceAndShadeReadQueue.hits,
+                     numOutgoing[device->localRank()],
+                     sendReq);
+        allRequests.push_back(sendReq);
+        allRequests.push_back(recvReq);
         if (needHitIDs) {
           workers.recv(recvWorkerRank,
                        recvWorkerLocal,

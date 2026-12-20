@@ -27,15 +27,18 @@ namespace BARNEY_NS {
       int numGlobal;
       int numHosts;
     
-      RayOnly *raysOnly[2] = { 0, 0 };
-      HitOnly *hitsOnly[2] = { 0, 0 };
+      /*! [1] receives the rays of the cross-node stage, [0] those of
+          the intra-node stage (which are also the ones that get
+          traced); our own rays get sent straight out of our ray
+          queue */
+      Ray *raysOnly[2] = { 0, 0 };
+      Hit *hitsOnly[2] = { 0, 0 };
       /*! hit IDs (and ID-pass depth), exchanged and reduced exactly
           like hitsOnly[], but only if trace was asked for hit
           IDs. hitIDsOnly[0] is also what the local trace writes
           into */
       HitIDs  *hitIDsOnly[2] = { 0, 0 };
       int currentReservedSize = 0;
-      Ray *stagedRayQueue = 0;
       WorkerTopo *topo;
       const Device *device;
       MPIContext *const context;
@@ -53,7 +56,7 @@ namespace BARNEY_NS {
       void exchangeHowManyRaysEachDeviceHas();    
       void sendAndReceiveRays_crossNodes();
       void sendAndReceiveRays_intraNode();
-      /*! exchange one kind of per-ray hit data (HitOnly, or HitIDs)
+      /*! exchange one kind of per-ray hit data (Hit, or HitIDs)
           between the stages; buffers [0] and [1] are used the same
           way as hitsOnly[0] and hitsOnly[1] */
       template<typename T>

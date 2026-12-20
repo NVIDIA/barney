@@ -42,7 +42,7 @@ namespace BARNEY_NS {
       void closestHit(rtc::TraceInterface &ti)
       {
 #if 0
-        auto &ray = *(Ray*)ti.getPRD();
+        auto &ray = *(MergedRay*)ti.getPRD();
         auto &self = *(Spheres::DD*)ti.getProgramData();
         const OptixGlobals &globals = OptixGlobals::get(ti);
         const World::DD &world = globals.world;
@@ -135,7 +135,7 @@ namespace BARNEY_NS {
         const int primID = ti.getPrimitiveIndex();//optixGetPrimitiveIndex();
         const auto &self = *(const Spheres::DD*)ti.getProgramData();
         // = owl::getProgramData<Spheres::DD>();
-        auto &ray = *(Ray*)ti.getPRD();//owl::getPRD<Ray>();
+        auto &ray = *(MergedRay*)ti.getPRD();//owl::getPRD<MergedRay>();
 #ifdef NDEBUG
         bool dbg = false;
 #else
@@ -195,7 +195,7 @@ namespace BARNEY_NS {
         
         
 
-        // auto &ray = *(Ray*)ti.getPRD();
+        // auto &ray = *(MergedRay*)ti.getPRD();
         // auto &self = *(Spheres::DD*)ti.getProgramData();
         const OptixGlobals &globals = OptixGlobals::get(ti);
         const World::DD &world = globals.world;

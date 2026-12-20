@@ -35,7 +35,13 @@ namespace BARNEY_NS {
       if (rayID >= lp.numRays)
         return;
       
-      Ray &ray = lp.rays[rayID];
+      /* the device programs still operate on merged rays, so build
+         one from this ray (and, if we're continuing a previous
+         trace, from the closest hit found so far) */
+      MergedRay ray
+        = lp.initHits
+        ? makeMergedRay(lp.rays[rayID])
+        : makeMergedRay(lp.rays[rayID],lp.hits[rayID]);
       
       vec3f dir = ray.dir;
       if (dir.x == 0.f) dir.x = 1e-6f;
@@ -48,6 +54,12 @@ namespace BARNEY_NS {
                   ray.tMax,
                   /* PRD */
                   (void *)&ray);
+
+      lp.hits[rayID] = getHit(ray);
+      /* volumes and other stochastic geometry advance the ray's
+         random number seed during trace; keep that, so shading (and
+         any further trace) doesn't re-use the same random numbers */
+      lp.rays[rayID].rngSeed = ray.rngSeed;
     }
 #endif
   

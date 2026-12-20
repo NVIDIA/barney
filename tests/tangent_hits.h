@@ -36,7 +36,7 @@ inline Sampler::SP constantNormal(Context &context, vec3f normal)
   return sampler;
 }
 
-inline std::vector<Ray> trace(Context &context, Geometry *geometry,
+inline std::vector<Hit> trace(Context &context, Geometry *geometry,
                               vec3f origin = vec3f(.2f,.3f,1.f),
                               affine3f transform = affine3f(owl::common::one))
 {
@@ -50,7 +50,6 @@ inline std::vector<Ray> trace(Context &context, Geometry *geometry,
   input.org = origin;
   input.dir = vec3f(0,0,-1);
   input.tMax = 100.f;
-  input.bsdfType = PackedBSDF::NONE;
   for (auto *device : *geometry->devices) {
     device->syncPipelineAndSBT();
     device->rayQueue->resize(1);
@@ -59,17 +58,17 @@ inline std::vector<Ray> trace(Context &context, Geometry *geometry,
                           &input,sizeof(input));
   }
   context.traceRaysLocally(model.get(),0,false);
-  std::vector<Ray> result;
+  std::vector<Hit> result;
   for (auto *device : *geometry->devices) {
-    Ray hit{};
-    device->rtc->copyAsync(&hit,device->rayQueue->traceAndShadeReadQueue.rays,
+    Hit hit{};
+    device->rtc->copyAsync(&hit,device->rayQueue->traceAndShadeReadQueue.hits,
                           sizeof(hit));
     device->sync();
-    require(hit.bsdfType != PackedBSDF::NONE,"test ray missed triangle");
+    require(hit.bsdfType != PackedBSDF::INVALID,"test ray missed triangle");
     result.push_back(hit);
   }
   return result;
 }
 
-vec3f mappedNormal(const Ray &hit, bool clearcoat = false);
+vec3f mappedNormal(const Hit &hit, bool clearcoat = false);
 }

@@ -106,7 +106,7 @@ namespace BARNEY_NS {
         const int instID = ti.getInstanceID();
         const auto &self
           = *(Cylinders::DD*)ti.getProgramData();
-        Ray &ray    = *(Ray*)ti.getPRD();
+        MergedRay &ray    = *(MergedRay*)ti.getPRD();
 
         const OptixGlobals &globals = OptixGlobals::get(ti);
         const World::DD &world = globals.world;

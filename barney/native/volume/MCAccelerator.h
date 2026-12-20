@@ -359,7 +359,7 @@ namespace BARNEY_NS {
       const DD &self = *(typename MCIsoSurfaceAccel<SFSampler>::DD*)pd;
       const World::DD &world = OptixGlobals::get(ti).world;
       // ray in world space
-      Ray &ray = *(Ray*)ti.getPRD();
+      MergedRay &ray = *(MergedRay*)ti.getPRD();
 #ifdef NDEBUG
       const bool dbg = false;
 #else
@@ -614,7 +614,7 @@ namespace BARNEY_NS {
       const DD &self = *(typename MCVolumeAccel<SFSampler>::DD*)pd;
       const World::DD &world = OptixGlobals::get(ti).world;
       // ray in world space
-      Ray &ray = *(Ray*)ti.getPRD();
+      MergedRay &ray = *(MergedRay*)ti.getPRD();
 #ifdef NDEBUG
       enum { dbg = false };
 #else

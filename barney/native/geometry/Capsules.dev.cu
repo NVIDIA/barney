@@ -159,7 +159,7 @@ namespace BARNEY_NS {
           = *(Capsules::DD*)ti.getProgramData();
         const OptixGlobals &globals = OptixGlobals::get(ti);
         const World::DD &world = globals.world;
-        Ray &ray    = *(Ray*)ti.getPRD();
+        MergedRay &ray    = *(MergedRay*)ti.getPRD();
 
         const vec2i idx = self.indices[primID];
 

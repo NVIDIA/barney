@@ -70,7 +70,7 @@ __rtc_global void evaluate(const rtc::ComputeInterface &ci,
     world.numQuadLights = 1;
     world.quadLights = &area;
   }
-  Ray ray{}, shadow{};
+  MergedRay ray{}, shadow{};
   shadow.tMax = -1.f;
   ray.dir = vec3f(0,0,-1);
   ray.rngSeed.seed(i,0x197u);
@@ -108,7 +108,7 @@ __rtc_global void evaluate(const rtc::ComputeInterface &ci,
   r.lightDirection = shadow.dir;
   r.scatterDirection = ray.dir;
   r.shadowMIS = shadowState.misWeight;
-  Ray unused{};
+  MergedRay unused{};
   unused.tMax = -1.f;
   PathState unusedState{};
   // Synthesize unoccluded visibility/misses, but use the real integrator to

@@ -89,12 +89,17 @@ namespace BARNEY_NS {
                             uint32_t rngSeed,
                             bool needHitIDs)
     {
+      /* the first trace starts the rays' hits; all following ones
+         (after the rays got forwarded to the next device) continue
+         from the closest hit found so far */
+      bool initHits = true;
       while (true) {
         if (FromEnv::logQueues) 
           std::cout << "----- glob-trace -> locally) "
                     << " -----------" << std::endl;
 
-        context->traceRaysLocally(worlds, rngSeed, needHitIDs);
+        context->traceRaysLocally(worlds, rngSeed, needHitIDs, initHits);
+        initHits = false;
         const bool needMoreTracing = forwardRays(needHitIDs);
         if (needMoreTracing)
           continue;

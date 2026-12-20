@@ -79,7 +79,7 @@ namespace BARNEY_NS {
       int ix = (lPixelID % tileSize) + tileOffset.x;
       int iy = (lPixelID / tileSize) + tileOffset.y;
 
-      Ray ray;
+      MergedRay ray;
       PathState state;
       state.misWeight = 0.f;
       state.pixelID = tileID * (tileSize*tileSize) + rt.getThreadIdx().x;
@@ -253,7 +253,8 @@ namespace BARNEY_NS {
       state.throughput = 1.f;
       int pos = rt.atomicAdd(d_count,1);
 
-      rayQueue.rays[pos] = ray;
+      /* only the ray goes into the queue; its hit gets written by trace */
+      rayQueue.rays[pos] = getRay(ray);
       rayQueue.states[pos] = state;
       rayQueue.hitIDs[pos] = {BARNEY_INF,-1,-1,-1};
     }

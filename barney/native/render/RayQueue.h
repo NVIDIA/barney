@@ -16,7 +16,11 @@ namespace BARNEY_NS {
       void free(rtc::Device *rtc);
     
       /*! the actual rays, will all need to be sent every cycle */
-      Ray   *rays   = nullptr;
+      Ray    *rays   = nullptr;
+
+      /*! the (closest so far) hit for each ray; written by trace,
+          and also sent every cycle */
+      Hit    *hits   = nullptr;
     
       /*! must be sent over the network, but only for generation 0 */
       HitIDs *hitIDs = nullptr;
@@ -40,9 +44,13 @@ namespace BARNEY_NS {
               across all GPUs */
           HitIDs    *hitIDs;
           
-          /*! the actual rays (and hits). during distributed trace
-              these do need to get tracked/reduced across all GPUs */
+          /*! the actual rays. during distributed trace these do
+              need to get sent to all GPUs */
           Ray       *rays;
+
+          /*! the hits for these rays. during distributed trace these
+              do need to get tracked/reduced across all GPUs */
+          Hit       *hits;
           
           /*! hit-independent shading state that is _only_ relevant to
               shading, not during trace or intersection - and which
@@ -56,6 +64,7 @@ namespace BARNEY_NS {
              tracing or shading */currentGen;
         
         struct {
+          /*! only rays; ray gen and shade never write hits */
           Ray       *rays;
           PathState *states;
           /*! pointer to atomically writable int that tracks number of

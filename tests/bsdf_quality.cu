@@ -120,7 +120,7 @@ __rtc_global void mediumTransitions(const rtc::ComputeInterface &ci, int *out)
   const vec3f normal = variant ? -z : z;
   World::DD world{};
   Renderer::DD renderer{};
-  Ray ray{}, shadow{};
+  MergedRay ray{}, shadow{};
   PathState state{}, shadowState{};
   state.throughput = vec3f(1.f);
   vec3f fragment(0.f);
@@ -334,7 +334,7 @@ __rtc_global void directLighting(const rtc::ComputeInterface &ci, Parameters p,
   packedBSDF::PhysicallyBased b;
   setup(b,p);
   const EvalRes e = b.evalProjected(p.dg,vec3f(0,0,1),false);
-  Ray ray;
+  MergedRay ray;
   PathState state{};
   makeShadowRay(ray,state,
                 directLightContribution(vec3f(1.f),e,vec3f(radiance),

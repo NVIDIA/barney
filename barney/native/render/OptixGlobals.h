@@ -47,6 +47,15 @@ namespace BARNEY_NS {
 
       /*! the current ray queue for the traceRays() kernel */
       Ray             *rays;
+      /*! the hits for these rays; trace writes the closest hit it
+          found into these */
+      Hit             *hits;
+      /*! if true, trace starts every ray with no hit yet (and ignores
+          what's in hits[]); if false, trace starts from the hit
+          already in hits[], and only replaces it with a closer one
+          (this is what the ray-cycling methods use for all but the
+          first trace) */
+      int              initHits;
       /*! info for primid/geomid/instid info; may be null if not required */
       HitIDs          *hitIDs;
 

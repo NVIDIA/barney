@@ -30,6 +30,7 @@ namespace BARNEY_NS {
     void SingleQueue::alloc(rtc::Device *rtc, int size)
     {
       rays = (Ray *)rtc->allocMem(size*sizeof(Ray));
+      hits = (Hit *)rtc->allocMem(size*sizeof(Hit));
       states = (PathState *)rtc->allocMem(size*sizeof(PathState));
       hitIDs = (HitIDs *)rtc->allocMem(size*sizeof(HitIDs));
     }
@@ -37,9 +38,11 @@ namespace BARNEY_NS {
     void SingleQueue::free(rtc::Device *rtc)
     {
       if (rays) rtc->freeMem(rays);
+      if (hits) rtc->freeMem(hits);
       if (hitIDs) rtc->freeMem(hitIDs);
       if (states) rtc->freeMem(states);
       rays   = 0;
+      hits   = 0;
       hitIDs = 0;
       states = 0;
     }
@@ -52,6 +55,8 @@ namespace BARNEY_NS {
         = traceAndShadeReadQueue.hitIDs;
       dd.currentGen.rays
         = traceAndShadeReadQueue.rays;
+      dd.currentGen.hits
+        = traceAndShadeReadQueue.hits;
       dd.currentGen.states
         = traceAndShadeReadQueue.states;
       dd.currentGen.numActive
@@ -99,6 +104,7 @@ namespace BARNEY_NS {
         printf("#bn(%i): ## ray queue swap (after generation)\n",
                device->globalRank());
       std::swap(receiveAndShadeWriteQueue.rays, traceAndShadeReadQueue.rays);
+      std::swap(receiveAndShadeWriteQueue.hits, traceAndShadeReadQueue.hits);
       std::swap(receiveAndShadeWriteQueue.states, traceAndShadeReadQueue.states);
       std::swap(receiveAndShadeWriteQueue.hitIDs, traceAndShadeReadQueue.hitIDs);
     }
@@ -109,6 +115,7 @@ namespace BARNEY_NS {
         printf("#bn(%i): ## ray queue swap after cycle (cycle %i/%i)\n",
                device->globalRank(),cycleID,numCycles);
       std::swap(receiveAndShadeWriteQueue.rays, traceAndShadeReadQueue.rays);
+      std::swap(receiveAndShadeWriteQueue.hits, traceAndShadeReadQueue.hits);
       std::swap(receiveAndShadeWriteQueue.hitIDs, traceAndShadeReadQueue.hitIDs);
     }
     void RayQueue::swapAfterShade()
@@ -117,6 +124,7 @@ namespace BARNEY_NS {
         printf("#bn(%i): ## ray queue swap after cycle (after shade)\n",
                device->globalRank());
       std::swap(receiveAndShadeWriteQueue.rays, traceAndShadeReadQueue.rays);
+      std::swap(receiveAndShadeWriteQueue.hits, traceAndShadeReadQueue.hits);
       std::swap(receiveAndShadeWriteQueue.states, traceAndShadeReadQueue.states);
       std::swap(receiveAndShadeWriteQueue.hitIDs, traceAndShadeReadQueue.hitIDs);
     }
@@ -138,8 +146,6 @@ namespace BARNEY_NS {
       if (!_d_nextWritePos) 
         _d_nextWritePos = (int*)rtc->allocMem(sizeof(int)); 
 
-      // traceAndShadeReadQueue = (Ray*)rtc->allocMem(newSize*sizeof(Ray));
-      // receiveAndShadeWriteQueue = (Ray*)rtc->allocMem(newSize*sizeof(Ray));
       traceAndShadeReadQueue.alloc(rtc,newSize);
       receiveAndShadeWriteQueue.alloc(rtc,newSize);
         

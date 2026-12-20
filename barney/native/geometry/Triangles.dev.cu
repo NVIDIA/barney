@@ -20,7 +20,7 @@ namespace BARNEY_NS {
       static inline __rtc_device
       void anyHit(rtc::TraceInterface &ti)
       {
-        auto &ray = *(Ray *)ti.getPRD();
+        auto &ray = *(MergedRay *)ti.getPRD();
 
         const OptixGlobals &globals = OptixGlobals::get(ti);
         const World::DD &world = globals.world;

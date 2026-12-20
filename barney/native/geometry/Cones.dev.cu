@@ -59,7 +59,7 @@ namespace BARNEY_NS {
       static inline __rtc_device
       void intersect(rtc::TraceInterface &ti)
       {
-        Ray &ray    = *(Ray*)ti.getPRD();
+        MergedRay &ray    = *(MergedRay*)ti.getPRD();
         const auto &self
           = *(Cones::DD*)ti.getProgramData();
         const int primID = ti.getPrimitiveIndex();

@@ -40,7 +40,8 @@ namespace BARNEY_NS {
         numCopied[nextID] = count;
         auto &src = device->rayQueue->traceAndShadeReadQueue;
         auto &dst = nextDev->rayQueue->receiveAndShadeWriteQueue;
-        device->rtc->copyAsync(dst.rays,src.rays,count*sizeof(Ray));
+        device->rtc->copyAsync(dst.rays,src.rays,count*sizeof(*dst.rays));
+        device->rtc->copyAsync(dst.hits,src.hits,count*sizeof(*dst.hits));
         if (needHitIDs)
           device->rtc->copyAsync(dst.hitIDs,src.hitIDs,count*sizeof(*dst.hitIDs));
       }

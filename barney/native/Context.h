@@ -169,10 +169,14 @@ namespace BARNEY_NS {
                         const std::vector<Renderer *> &renderers,
                         FrameBuffer *fb);
     
-      /*! have each *local* GPU trace its current wave-front of rays */
+      /*! have each *local* GPU trace its current wave-front of
+          rays. if initHits is true every ray starts with no hit;
+          otherwise trace continues from the hits already in the ray
+          queue (and only replaces them with closer ones) */
       void traceRaysLocally(const std::vector<World *> &worlds,
                             uint32_t rngSeed,
-                            bool needHitIDs);
+                            bool needHitIDs,
+                            bool initHits);
     
       /*! trace all rays currently in a ray queue, including forwarding
         if and where applicable, untile every ray in the ray queue as

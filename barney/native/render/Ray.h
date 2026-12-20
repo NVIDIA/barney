@@ -28,8 +28,8 @@ namespace BARNEY_NS {
     };
 
     /*! what the all2all and two-stage modes send to the other ranks
-        to trace: everything of a Ray that trace reads */
-    struct RayOnly {
+        to trace: everything of a MergedRay that trace reads */
+    struct Ray {
       vec3f    org;
       vec3f    dir;
       float    tMax;
@@ -46,7 +46,7 @@ namespace BARNEY_NS {
       RNGSeed  rngSeed;
     };
 
-    struct HitOnly {
+    struct Hit {
       float tHit;
       vec3f       P;
       vec3h       shadingNormal;
@@ -67,7 +67,7 @@ namespace BARNEY_NS {
     }
 #endif
 
-    struct Ray {
+    struct MergedRay {
 #if RTC_DEVICE_CODE
       inline __rtc_device void setVolumeHit(vec3f P, float t, vec3f albedo,
                                             float anisotropy,
@@ -123,12 +123,12 @@ namespace BARNEY_NS {
     };
   
 #if RTC_DEVICE_CODE
-    inline __rtc_device PackedBSDF Ray::getBSDF() const
+    inline __rtc_device PackedBSDF MergedRay::getBSDF() const
     {
       return PackedBSDF((PackedBSDF::Type)bsdfType,hitBSDF);
     }
     
-    inline __rtc_device void Ray::setHit(vec3f P, vec3f N, float t,
+    inline __rtc_device void MergedRay::setHit(vec3f P, vec3f N, float t,
                                        const PackedBSDF &packedBSDF,
                                        vec3f geometricNormal)
     {
@@ -143,7 +143,7 @@ namespace BARNEY_NS {
     }
     
     inline __rtc_device
-    void Ray::setVolumeHit(vec3f P,
+    void MergedRay::setVolumeHit(vec3f P,
                            float t,
                            vec3f albedo,
                            float anisotropy,
@@ -156,7 +156,7 @@ namespace BARNEY_NS {
     }
 
     inline __rtc_device
-    void Ray::setVolumeHitWithEmission(vec3f P,
+    void MergedRay::setVolumeHitWithEmission(vec3f P,
                                        float t,
                                        vec3f albedo,
                                        float anisotropy,
@@ -168,7 +168,7 @@ namespace BARNEY_NS {
       setHit(P, vec3f(0.f), t, phase);
     }
 
-    inline __rtc_device void Ray::setVolumeHit(vec3f P,
+    inline __rtc_device void MergedRay::setVolumeHit(vec3f P,
                                              float t,
                                              vec3f albedo)
     {
@@ -190,7 +190,7 @@ namespace BARNEY_NS {
     }
 
     inline __rtc_device
-    void makeShadowRay(Ray &ray,
+    void makeShadowRay(MergedRay &ray,
                        PathState &state,
                        vec3f _tp, vec3f _org, vec3f _dir, float len)
     {
@@ -208,17 +208,82 @@ namespace BARNEY_NS {
       state.misWeight = 1.f;
     }
 
-    inline __rtc_device void Ray::packNormal(vec3f N)
+    inline __rtc_device void MergedRay::packNormal(vec3f N)
     {
       this->shadingNormal = normalizeSurfaceNormal(N);
     }
   
-    inline __rtc_device vec3f Ray::unpackNormal() const
+    inline __rtc_device vec3f MergedRay::unpackNormal() const
     {
       const vec3f n = (vec3f)shadingNormal;
       return dot(n,n) > 0.f ? normalize(n) : n;
     }
-    
+
+    /*! the ray queue stores rays and hits separately, but the device
+        programs (trace, intersection, shading) still operate on
+        MergedRays; these helpers convert between the two. */
+
+    /*! the ray part of a merged ray; note that this takes the merged
+        ray's _current_ tMax, so after shading (where tMax is the new
+        ray's length) this is the outgoing ray */
+    inline __rtc_device Ray getRay(const MergedRay &mr)
+    {
+      Ray ray;
+      ray.org         = mr.org;
+      ray.dir         = mr.dir;
+      ray.tMax        = mr.tMax;
+      ray.isInMedium  = mr.isInMedium;
+      ray.isShadowRay = mr.isShadowRay;
+      ray.dbg         = mr._dbg;
+      ray.crosshair   = mr.crosshair;
+      ray.rngSeed     = mr.rngSeed;
+      return ray;
+    }
+
+    /*! the hit part of a merged ray (after trace); for rays that
+        didn't hit anything tHit is the ray's (unchanged) tMax, and
+        bsdfType is INVALID */
+    inline __rtc_device Hit getHit(const MergedRay &mr)
+    {
+      Hit hit;
+      hit.tHit            = mr.tMax;
+      hit.P               = mr.P;
+      hit.shadingNormal   = mr.shadingNormal;
+      hit.geometricNormal = mr.geometricNormal;
+      hit.bsdfType        = mr.bsdfType;
+      hit.hitBSDF         = mr.hitBSDF;
+      return hit;
+    }
+
+    /*! a merged ray for the given ray, with no hit yet */
+    inline __rtc_device MergedRay makeMergedRay(const Ray &ray)
+    {
+      MergedRay mr;
+      mr.org         = ray.org;
+      mr.dir         = ray.dir;
+      mr.rngSeed     = ray.rngSeed;
+      mr.isInMedium  = ray.isInMedium;
+      mr.isShadowRay = ray.isShadowRay;
+      mr._dbg        = ray.dbg;
+      mr.crosshair   = ray.crosshair;
+      mr.clearHit(ray.tMax);
+      return mr;
+    }
+
+    /*! a merged ray for the given ray and the (closest so far) hit
+        that was found for it */
+    inline __rtc_device MergedRay makeMergedRay(const Ray &ray, const Hit &hit)
+    {
+      MergedRay mr = makeMergedRay(ray);
+      mr.tMax            = hit.tHit;
+      mr.P               = hit.P;
+      mr.shadingNormal   = hit.shadingNormal;
+      mr.geometricNormal = hit.geometricNormal;
+      mr.bsdfType        = hit.bsdfType;
+      mr.hitBSDF         = hit.hitBSDF;
+      return mr;
+    }
+
     inline __rtc_device
     bool boxTest(vec3f org, vec3f dir,
                  float &t0, float &t1,
@@ -234,7 +299,7 @@ namespace BARNEY_NS {
     }
 
     inline __rtc_device
-    bool boxTest(const Ray &ray,
+    bool boxTest(const MergedRay &ray,
                  range1f &tRange,
                  const box3f &box)
     {

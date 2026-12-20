@@ -41,7 +41,7 @@ namespace BARNEY_NS {
                      bool dbg=false) const;
 
       inline __rtc_device
-      void setHit(Ray &ray,
+      void setHit(MergedRay &ray,
                   const HitAttributes &hitData,
                   const Sampler::DD *samplers,
                   bool dbg=false) const;
@@ -111,7 +111,7 @@ namespace BARNEY_NS {
     }
 
     inline __rtc_device
-    void DeviceMaterial::setHit(Ray &ray,
+    void DeviceMaterial::setHit(MergedRay &ray,
                                 const HitAttributes &hitData,
                                 const Sampler::DD *samplers,
                                 bool dbg) const

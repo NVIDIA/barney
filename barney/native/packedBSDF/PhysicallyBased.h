@@ -582,7 +582,7 @@ namespace BARNEY_NS {
       // transmission lobes; see setDefaults() for the parameter set.
       //
       // This struct rides in the ray payload (PackedBSDF::Data ->
-      // Ray::hitBSDF), so parameters are packed in half precision to keep
+      // MergedRay::hitBSDF), so parameters are packed in half precision to keep
       // the payload registers and traffic low; unpack() widens them into
       // the float PhysicallyBasedShadingState the eval/pdf/scatter math
       // runs on. `emissive` stays float so HDR emission is not clamped to

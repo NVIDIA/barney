@@ -17,16 +17,20 @@ namespace BARNEY_NS {
     {
       struct PLD {
         struct Buffers {
-          RayOnly *raysOnly = 0;
-          HitOnly *hitsOnly = 0;
+          /*! rays received from peers (recv only; we send our own
+              rays straight out of our ray queue) */
+          Ray *raysOnly = 0;
+          /*! hits of the rays we traced (send; trace writes these
+              directly), or that peers found for our rays (recv) */
+          Hit *hitsOnly = 0;
           /*! hit IDs (and ID-pass depth) of the rays we traced (send)
               or that peers traced for our rays (recv); only used if
               trace was asked to produce hit IDs. note that
               send.hitIDs is also what the local trace writes into */
           HitIDs  *hitIDs   = 0;
         } send, recv;
-        Ray *stagedRayQueue = 0;
-        Ray *savedOriginalRayQueue;
+        Ray *savedOriginalRays;
+        Hit *savedOriginalHits;
         HitIDs *savedOriginalHitIDs;
         int  savedOriginalRayCount;
         int currentSize = 0;
@@ -64,7 +68,7 @@ namespace BARNEY_NS {
       void sendAndReceiveHits(bool needHitIDs);
 
       /*! helper for sendAndReceiveHits: exchanges one kind of
-          per-ray hit data (HitOnly, or HitIDs), using the given
+          per-ray hit data (Hit, or HitIDs), using the given
           send/recv buffers of each PLD */
       template<typename T>
       void exchangeHitData(T *PLD::Buffers::*buffer);

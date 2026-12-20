@@ -142,7 +142,7 @@ inline __rtc_device bool sampleLights(Light::Sample &s,
 }
 
 inline __rtc_device vec3f radianceFromEnv(
-    const World::DD &w, const Renderer::DD &r, const Ray &ray)
+    const World::DD &w, const Renderer::DD &r, const MergedRay &ray)
 {
   const auto &env = w.envMapLight;
   if (!env.texture)
@@ -157,9 +157,9 @@ inline __rtc_device vec3f radianceFromEnv(
 inline __rtc_device void bounce(const World::DD &world,
     const Renderer::DD &renderer,
     vec3f &fragment,
-    Ray &ray,
+    MergedRay &ray,
     PathState &state,
-    Ray &shadowRay,
+    MergedRay &shadowRay,
     PathState &shadowState,
 /* primary rays have generation 0, first bounce rays (as well as first
    shadow ray) are generation 1, etc */ 

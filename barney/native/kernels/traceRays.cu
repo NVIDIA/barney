@@ -17,7 +17,8 @@ namespace BARNEY_NS {
 
     void Context::traceRaysLocally(const std::vector<World *> &worlds,
                                    uint32_t rngSeed,
-                                   bool needHitIDs)
+                                   bool needHitIDs,
+                                   bool initHits)
     {
       // ------------------------------------------------------------------
       // launch all in parallel ...
@@ -27,6 +28,8 @@ namespace BARNEY_NS {
       for (auto device : devices) {
         SetActiveGPU forDuration(device);
         dd.rays      = device->rayQueue->traceAndShadeReadQueue.rays;
+        dd.hits      = device->rayQueue->traceAndShadeReadQueue.hits;
+        dd.initHits  = initHits;
         dd.hitIDs
           = needHitIDs
           ? device->rayQueue->traceAndShadeReadQueue.hitIDs
@@ -82,8 +85,9 @@ namespace BARNEY_NS {
         SetActiveGPU forDuration(device);
         device->rtc->sync();
         Ray *d_rays = device->rayQueue->traceAndShadeReadQueue.rays;
+        Hit *d_hits = device->rayQueue->traceAndShadeReadQueue.hits;
         for (auto &wwi : world->wholeWaveInstances)
-          wwi.second->run(device,wwi.first,d_rays,numRays);
+          wwi.second->run(device,wwi.first,d_rays,d_hits,numRays);
       }
       
       // ------------------------------------------------------------------
