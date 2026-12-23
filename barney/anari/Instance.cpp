@@ -120,6 +120,8 @@ namespace BARNEY_NS {
       math::mat4 xfm = m_transform;
 
       box3 result = group()->bounds();
+      if (result.lower.x > result.upper.x) // empty, e.g. only lights
+        return result;
 
       math::float4 lower(result.lower, 1.f);
       math::float4 upper(result.upper, 1.f);
