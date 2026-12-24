@@ -11,11 +11,25 @@
 #include <helium/array/Array2D.h>
 #include <helium/array/Array3D.h>
 #include <helium/array/ObjectArray.h>
+// std
+#include <memory>
 
 namespace BARNEY_NS {
   namespace anari {
   
     using ObjectArray = helium::ObjectArray;
+
+    /*! barney texel data created from an array, shared by all samplers
+      that use this array */
+    struct SharedTexels
+    {
+      typedef std::shared_ptr<SharedTexels> SP;
+
+      ~SharedTexels() { if (data) bnRelease(data); }
+
+      BNTextureData       data{0};
+      BNTextureColorSpace colorSpace{BN_COLOR_SPACE_LINEAR};
+    };
 
 #define DEFINE_BARNEY_ARRAY(DIM)                                        \
     struct Array##DIM : public helium::Array##DIM                       \
@@ -27,6 +41,9 @@ namespace BARNEY_NS {
       void unmap() override;                                            \
                                                                         \
       BNData barneyData() const;                                        \
+                                                                        \
+      /* weak, so the texels get freed with the last sampler */         \
+      std::weak_ptr<SharedTexels> sharedTexels;                         \
                                                                         \
     private:                                                            \
     mutable BNData m_handle{nullptr};                                   \

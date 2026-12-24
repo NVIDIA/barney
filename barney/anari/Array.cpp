@@ -24,6 +24,7 @@ namespace BARNEY_NS {
       helium::Array##DIM::unmap();                                      \
       if (m_handle)                                                     \
         bnDataSet(m_handle, totalSize(), data());                       \
+      sharedTexels.reset();                                             \
     }                                                                   \
                                                                         \
     BNData Array##DIM::barneyData() const                               \

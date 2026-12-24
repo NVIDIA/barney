@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "Array.h"
 #include "Object.h"
 #include "helium/array/Array1D.h"
 #include "helium/array/Array2D.h"
@@ -47,8 +48,7 @@ namespace BARNEY_NS {
       void setBarneyParameters();
     
       bool m_linearFilter{true};
-      BNTextureData m_bnTextureData{nullptr};
-      BNTextureColorSpace m_colorSpace{BN_COLOR_SPACE_LINEAR};
+      SharedTexels::SP m_texels;
     
       math::float4  m_borderColor{0.f, 0.f, 0.f, 0.f};
     };
@@ -78,7 +78,7 @@ namespace BARNEY_NS {
       bool isValid() const override;
 
     private:
-      helium::IntrusivePtr<helium::Array2D> m_image;
+      helium::IntrusivePtr<Array2D> m_image;
       BNTextureAddressMode m_wrapMode1{BN_TEXTURE_CLAMP};
       BNTextureAddressMode m_wrapMode2{BN_TEXTURE_CLAMP};
     };
@@ -92,7 +92,7 @@ namespace BARNEY_NS {
       bool isValid() const override;
 
     private:
-      helium::IntrusivePtr<helium::Array3D> m_image;
+      helium::IntrusivePtr<Array3D> m_image;
       BNTextureAddressMode m_wrapMode1{BN_TEXTURE_CLAMP};
       BNTextureAddressMode m_wrapMode2{BN_TEXTURE_CLAMP};
       BNTextureAddressMode m_wrapMode3{BN_TEXTURE_CLAMP};

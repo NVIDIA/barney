@@ -19,15 +19,10 @@ namespace BARNEY_NS {
 
     // Helper functions /////////////////////////////////////////////////////////
 
-    struct TextureDataRoute {
-      BNTextureData        data{0};
-      BNTextureColorSpace  colorSpace{BN_COLOR_SPACE_LINEAR};
-    };
-
     /*! upload an ANARI array as barney texel data. the routing policy
       itself lives in TexelPolicy.h; this only executes the route the
       table picked */
-    static TextureDataRoute makeBarneyTextureData(Object *objectToReportErrorWith,
+    static SharedTexels::SP makeBarneyTextureData(Object *objectToReportErrorWith,
                                                   BarneyGlobalState *state,
                                                   helium::Array *input,
                                                   int width,
@@ -119,14 +114,14 @@ namespace BARNEY_NS {
       const BNDataType targetType = routed.target;
       const BNTextureColorSpace colorSpace = routed.colorSpace;
 
-      TextureDataRoute res;
-      res.colorSpace = colorSpace;
+      auto res = std::make_shared<SharedTexels>();
+      res->colorSpace = colorSpace;
       if (depth == -1)
-        res.data = bnTextureData2DCreate(context, slot, targetType,
-                                         width, height, texels);
+        res->data = bnTextureData2DCreate(context, slot, targetType,
+                                          width, height, texels);
       else
-        res.data = bnTextureData3DCreate(context, slot, targetType,
-                                         width, height, depth, texels);
+        res->data = bnTextureData3DCreate(context, slot, targetType,
+                                          width, height, depth, texels);
       return res;
     }
 
@@ -199,13 +194,7 @@ namespace BARNEY_NS {
       : Sampler(s, barneySubtype)
     {}
   
-    TextureDataSampler::~TextureDataSampler()
-    {
-      if (m_bnTextureData) {
-        bnRelease(m_bnTextureData);
-        m_bnTextureData = nullptr;
-      }
-    }
+    TextureDataSampler::~TextureDataSampler() = default;
   
     void TextureDataSampler::setBarneyParameters()
     {
@@ -213,7 +202,8 @@ namespace BARNEY_NS {
       BNTextureFilterMode filterMode =
         m_linearFilter ? BN_TEXTURE_LINEAR : BN_TEXTURE_NEAREST;
       bnSet1i(m_bnSampler, "filterMode", (int)filterMode);
-      bnSet1i(m_bnSampler, "colorSpace", (int)m_colorSpace);
+      bnSet1i(m_bnSampler, "colorSpace",
+              (int)(m_texels ? m_texels->colorSpace : BN_COLOR_SPACE_LINEAR));
       bnSet4f(m_bnSampler, "borderColor",
               m_borderColor.x,
               m_borderColor.y,
@@ -227,7 +217,8 @@ namespace BARNEY_NS {
               m_inOffset.z,
               m_inOffset.w);
 
-      bnSetObject(m_bnSampler, "textureData", m_bnTextureData);
+      bnSetObject(m_bnSampler, "textureData",
+                  m_texels ? m_texels->data : nullptr);
     }
 
     void TextureDataSampler::commitParameters()
@@ -264,22 +255,17 @@ namespace BARNEY_NS {
 
     void Image1D::finalize()
     {
-      if (m_bnTextureData) {
-        bnRelease(m_bnTextureData);
-        m_bnTextureData = 0;
-      }
       if (!m_image) {
+        m_texels = {};
         reportMessage(ANARI_SEVERITY_DEBUG,
                       "Image1D::finalize() without a valid 'image' parameter");
         TextureDataSampler::setBarneyParameters();
         bnCommit(m_bnSampler);
         return;
       }
-      auto route = makeBarneyTextureData(this,
-                                         deviceState(), m_image.ptr,
-                                         (int)m_image->size(), 1);
-      m_bnTextureData = route.data;
-      m_colorSpace   = route.colorSpace;
+      m_texels = makeBarneyTextureData(this,
+                                       deviceState(), m_image.ptr,
+                                       (int)m_image->size(), 1);
       // ------------------------------------------------------------------
       // now, create sampler over those texels
       // ------------------------------------------------------------------
@@ -301,18 +287,15 @@ namespace BARNEY_NS {
     void Image2D::commitParameters()
     {
       TextureDataSampler::commitParameters();
-      m_image = getParamObject<helium::Array2D>("image");
+      m_image = getParamObject<Array2D>("image");
       m_wrapMode1 = toBarneyAddressMode(getParamString("wrapMode1", "clampToEdge"));
       m_wrapMode2 = toBarneyAddressMode(getParamString("wrapMode2", "clampToEdge"));
     }
 
     void Image2D::finalize()
     {
-      if (m_bnTextureData) {
-        bnRelease(m_bnTextureData);
-        m_bnTextureData = 0;
-      }
       if (!m_image) {
+        m_texels = {};
         reportMessage(ANARI_SEVERITY_DEBUG,
                       "Image2D::finalize() without a valid 'image' parameter");
         TextureDataSampler::setBarneyParameters();
@@ -320,11 +303,13 @@ namespace BARNEY_NS {
         return;
       }
 
-      auto route = makeBarneyTextureData(this,
+      m_texels = m_image->sharedTexels.lock();
+      if (!m_texels) {
+        m_texels = makeBarneyTextureData(this,
                                          deviceState(), m_image.ptr,
                                          m_image->size().x, m_image->size().y);
-      m_bnTextureData = route.data;
-      m_colorSpace   = route.colorSpace;
+        m_image->sharedTexels = m_texels;
+      }
 
       TextureDataSampler::setBarneyParameters();
     
@@ -350,7 +335,7 @@ namespace BARNEY_NS {
     void Image3D::commitParameters()
     {
       TextureDataSampler::commitParameters();
-      m_image = getParamObject<helium::Array3D>("image");
+      m_image = getParamObject<Array3D>("image");
       m_wrapMode1 = toBarneyAddressMode(getParamString("wrapMode1", "clampToEdge"));
       m_wrapMode2 = toBarneyAddressMode(getParamString("wrapMode2", "clampToEdge"));
       m_wrapMode3 = toBarneyAddressMode(getParamString("wrapMode3", "clampToEdge"));
@@ -358,24 +343,23 @@ namespace BARNEY_NS {
 
     void Image3D::finalize()
     {
-      if (m_bnTextureData) {
-        bnRelease(m_bnTextureData);
-        m_bnTextureData = 0;
-      }
       if (!m_image) {
+        m_texels = {};
         reportMessage(ANARI_SEVERITY_DEBUG,
                       "Image3D::finalize() without a valid 'image' parameter");
         TextureDataSampler::setBarneyParameters();
         bnCommit(m_bnSampler);
         return;
       }
-      auto route = makeBarneyTextureData(this,
+      m_texels = m_image->sharedTexels.lock();
+      if (!m_texels) {
+        m_texels = makeBarneyTextureData(this,
                                          deviceState(), m_image.ptr,
                                          m_image->size().x,
                                          m_image->size().y,
                                          m_image->size().z);
-      m_bnTextureData = route.data;
-      m_colorSpace   = route.colorSpace;
+        m_image->sharedTexels = m_texels;
+      }
 
       TextureDataSampler::setBarneyParameters();
     
