@@ -55,12 +55,33 @@ How a surface's `opacity` (and color alpha) gets used depends on
   with a probability of `opacity`. Setting that option to 0 makes all
   `blend` transparency stochastic.
 
-Each such step can require up to two more rays per pixel, so ray queues
-can grow to `BARNEY_MAX_TRANSPARENCY_STEPS + 1` times their regular
-size. This only happens if a frame actually needs it.
+Each such step can create additional paths, so larger values mean that
+fewer primary rays can be in flight at the same time; see
+`BARNEY_MAX_RAY_QUEUE_SIZE` below.
 
 Exceptions: `isosurface` geometries with `blend` are always stochastic;
 `cone` and `cylinder` geometries currently ignore opacity altogether.
+
+## Ray Queue Size
+
+Barney renders in waves of rays, using ray queues of a fixed size; that
+size does not depend on the frame's resolution or number of samples. In
+every wave, secondary rays go first, and as many new primary rays get
+added as is possible without any risk of later waves overflowing the
+queue. Different samples of the same pixel can be part of the same wave.
+
+The size can be set with the `BARNEY_MAX_RAY_QUEUE_SIZE` cmake option
+(default: 1048576 rays). This is the total for all GPUs that together
+hold one copy of the scene, each of which gets an equal share. Smaller
+values reduce memory usage and MPI message sizes, but require more waves
+per frame.
+
+## Depth and ID Channels
+
+`channel.depth`, `channel.normal`, and all ID channels describe the
+first surface (or volume sample) that a pixel's first sample sees. For
+surfaces with transparency that is the first one that is not fully
+transparent at that point.
 
 ## Lights (`bnLightCreate(<subtype>)`)
 

@@ -12,11 +12,13 @@
 namespace BARNEY_NS {
   namespace native {
 
-    /* defined in All2all.cu */
+    /* defined in traceRays.cu; sets all hits to 'no hit yet' */
     __rtc_global
-    void initHitIDs(const rtc::ComputeInterface &ci,
-                    HitIDs *hitIDs,
-                    int N);
+    void initHits(const rtc::ComputeInterface &ci,
+                  const Ray *rays,
+                  Hit       *hits,
+                  HitIDs    *hitIDs,
+                  int        numRays);
 
     /*! for one destination rank: test each of our rays against that
         rank's world bounds, and append those that overlap it to that
@@ -51,21 +53,6 @@ namespace BARNEY_NS {
 #endif
     }
 
-    /*! set all our hits to 'no hit yet'; rays that didn't overlap any
-        rank's bounds never get any hit back */
-    __rtc_global
-    void galaxyInitHits(const rtc::ComputeInterface &ci,
-                        const Ray *rays,
-                        Hit       *hits,
-                        int        numRays)
-    {
-#if RTC_DEVICE_CODE
-      int tid = ci.getLaunchIndex().x;
-      if (tid >= numRays) return;
-      hits[tid] = getHit(makeMergedRay(rays[tid]));
-#endif
-    }
-
     /*! reduce the hits one rank sent back for our rays into our hit
         queue. the received hits are in the order we sent the rays
         to that rank, so rayIDs[] says which ray each one belongs
@@ -75,8 +62,11 @@ namespace BARNEY_NS {
     __rtc_global
     void galaxyReduceHits(const rtc::ComputeInterface &ci,
                           Hit       *hits,
+                          /*! both hit IDs may be null if not required */
+                          HitIDs    *hitIDs,
                           const int *rayIDs,
                           const Hit *receivedHits,
+                          const HitIDs *receivedHitIDs,
                           int        count)
     {
 #if RTC_DEVICE_CODE
@@ -84,26 +74,11 @@ namespace BARNEY_NS {
       if (tid >= count) return;
       const int rayID = rayIDs[tid];
       const Hit hit = receivedHits[tid];
-      if (hit.tHit < hits[rayID].tHit)
+      if (hit.tHit < hits[rayID].tHit) {
         hits[rayID] = hit;
-#endif
-    }
-
-    /*! same as galaxyReduceHits, for hit IDs (closest by depth) */
-    __rtc_global
-    void galaxyReduceHitIDs(const rtc::ComputeInterface &ci,
-                            HitIDs       *hitIDs,
-                            const int    *rayIDs,
-                            const HitIDs *receivedHitIDs,
-                            int           count)
-    {
-#if RTC_DEVICE_CODE
-      int tid = ci.getLaunchIndex().x;
-      if (tid >= count) return;
-      const int rayID = rayIDs[tid];
-      const HitIDs cand = receivedHitIDs[tid];
-      if (cand.depth < hitIDs[rayID].depth)
-        hitIDs[rayID] = cand;
+        if (hitIDs)
+          hitIDs[rayID] = receivedHitIDs[tid];
+      }
 #endif
     }
 
@@ -119,54 +94,41 @@ namespace BARNEY_NS {
 
     Galaxy::~Galaxy()
     {
-      auto rtc = device->rtc;
-      for (auto ptr : { (void*)send.raysOnly, (void*)send.hitsOnly, (void*)send.hitIDs,
-                        (void*)recv.raysOnly, (void*)recv.hitsOnly, (void*)recv.hitIDs,
-                        (void*)rayIDs, (void*)rankCounts })
-        if (ptr) rtc->freeMem(ptr);
-    }
-
-    void Galaxy::ensureAllOurQueuesAreLargeEnough()
-    {
-      auto rtc = device->rtc;
-      const int numRanks = context->workers.size;
-      size_t ourRequiredQueueSize
-        = size_t(device->rayQueue->size) * numRanks;
-      if (ourRequiredQueueSize > currentSize) {
-        if (FromEnv::logQueues)
-          std::cout << "#bn.galaxy: resizing ray queues from " << currentSize
-                    << " to " << ourRequiredQueueSize << std::endl;
-        if (send.raysOnly) rtc->freeMem(send.raysOnly);
-        if (recv.hitsOnly) rtc->freeMem(recv.hitsOnly);
-        if (recv.hitIDs)   rtc->freeMem(recv.hitIDs);
-        if (rayIDs)        rtc->freeMem(rayIDs);
-
-        size_t N = ourRequiredQueueSize;
-        send.raysOnly = (Ray*)   rtc->allocMem(N*sizeof(Ray));
-        recv.hitsOnly = (Hit*)   rtc->allocMem(N*sizeof(Hit));
-        recv.hitIDs   = (HitIDs*)rtc->allocMem(N*sizeof(HitIDs));
-        rayIDs        = (int*)   rtc->allocMem(N*sizeof(int));
-        currentSize = N;
+      SetActiveGPU forDuration(device);
+      for (auto buffers : { &send, &recv }) {
+        freeArray(device,buffers->raysOnly);
+        freeArray(device,buffers->hitsOnly);
+        freeArray(device,buffers->hitIDs);
       }
-      if (!rankCounts)
-        rankCounts = (int*)rtc->allocMem(numRanks*sizeof(int));
-      /* same as all2all: received-ray buffers sized for our queue
-         size times num ranks; grows further if other ranks send us
-         more than that */
-      ensureReceiveBuffersAreLargeEnough(ourRequiredQueueSize);
+      freeArray(device,rays);
+      freeArray(device,hits);
+      freeArray(device,hitIDs);
+      freeArray(device,rayIDs);
+      freeArray(device,rankCounts);
     }
 
-    void Galaxy::ensureReceiveBuffersAreLargeEnough(size_t N)
+    void Galaxy::allocBuffers(bool needHitIDs)
     {
-      if (N <= currentRecvSize) return;
-      auto rtc = device->rtc;
-      if (recv.raysOnly) rtc->freeMem(recv.raysOnly);
-      if (send.hitsOnly) rtc->freeMem(send.hitsOnly);
-      if (send.hitIDs)   rtc->freeMem(send.hitIDs);
-      recv.raysOnly = (Ray*)   rtc->allocMem(N*sizeof(Ray));
-      send.hitsOnly = (Hit*)   rtc->allocMem(N*sizeof(Hit));
-      send.hitIDs   = (HitIDs*)rtc->allocMem(N*sizeof(HitIDs));
-      currentRecvSize = N;
+      const int numRanks = context->workers.size;
+      const size_t queueSize = device->rayQueue->size;
+      /* every rank has the same queue size, so we can neither send nor
+         receive more rays than this */
+      const size_t N = queueSize * numRanks;
+      if (!rays) {
+        allocArray(device,rays,queueSize);
+        allocArray(device,hits,queueSize);
+        allocArray(device,send.raysOnly,N);
+        allocArray(device,recv.raysOnly,N);
+        allocArray(device,send.hitsOnly,N);
+        allocArray(device,recv.hitsOnly,N);
+        allocArray(device,rayIDs,N);
+        allocArray(device,rankCounts,numRanks);
+      }
+      if (needHitIDs && !hitIDs) {
+        allocArray(device,hitIDs,queueSize);
+        allocArray(device,send.hitIDs,N);
+        allocArray(device,recv.hitIDs,N);
+      }
     }
 
     void Galaxy::traceRays(const std::vector<World *> &worlds,
@@ -182,10 +144,13 @@ namespace BARNEY_NS {
       SetActiveGPU forDuration(device);
       auto rtc = device->rtc;
       RayQueue *rayQueue = device->rayQueue;
-      SingleQueue &queue = rayQueue->traceAndShadeReadQueue;
       const int numRays = rayQueue->numActive;
 
-      ensureAllOurQueuesAreLargeEnough();
+      allocBuffers(needHitIDs);
+      /* take the rays that got emitted, and leave the emit queue
+         available for shade to write to */
+      std::swap(rays,rayQueue->emitRays);
+      HitIDs *ourHitIDs = needHitIDs ? hitIDs : nullptr;
 
       // ------------------------------------------------------------------
       // sort our rays into per-rank send buffers
@@ -198,14 +163,14 @@ namespace BARNEY_NS {
              without any content */
           if (rankBounds[r].empty()) continue;
           __rtc_launch(rtc,galaxySelectRays,nb,bs,
-                       (const Ray *)queue.rays,numRays,rankBounds[r],
+                       (const Ray *)rays,numRays,rankBounds[r],
                        rankCounts+r,
                        rayIDs+size_t(r)*numRays,
                        send.raysOnly+size_t(r)*numRays);
         }
         /* rays nobody traces must still come out as misses */
-        __rtc_launch(rtc,galaxyInitHits,nb,bs,
-                     (const Ray *)queue.rays,queue.hits,numRays);
+        __rtc_launch(rtc,initHits,nb,bs,
+                     (const Ray *)rays,hits,ourHitIDs,numRays);
       }
       std::vector<int> sendCounts(numRanks), recvCounts(numRanks);
       rtc->copyAsync(sendCounts.data(),rankCounts,numRanks*sizeof(int));
@@ -227,7 +192,6 @@ namespace BARNEY_NS {
         packedOfs[r]    = (int)numRaysReceived;
         numRaysReceived += recvCounts[r];
       }
-      ensureReceiveBuffersAreLargeEnough(numRaysReceived);
       if (FromEnv::logQueues) {
         std::stringstream ss;
         ss << "#bn.galaxy(" << comm.rank << "): of our " << numRays
@@ -271,27 +235,12 @@ namespace BARNEY_NS {
       // trace the rays we received; trace writes hits (and hit IDs)
       // straight into the buffers we send back
       // ------------------------------------------------------------------
-      if (needHitIDs && numRaysReceived > 0) {
-        __rtc_launch(rtc,initHitIDs,
-                     divRoundUp((int)numRaysReceived,1024),1024,
-                     send.hitIDs,(int)numRaysReceived);
-      }
-      {
-        Ray    *savedRays   = queue.rays;
-        Hit    *savedHits   = queue.hits;
-        HitIDs *savedHitIDs = queue.hitIDs;
-        queue.rays   = recv.raysOnly;
-        queue.hits   = send.hitsOnly;
-        queue.hitIDs = send.hitIDs;
-        rayQueue->numActive = (int)numRaysReceived;
-
-        context->traceRaysLocally(worlds,rngSeed,needHitIDs,/*initHits*/true);
-
-        queue.rays   = savedRays;
-        queue.hits   = savedHits;
-        queue.hitIDs = savedHitIDs;
-        rayQueue->numActive = numRays;
-      }
+      context->traceRaysLocally(worlds,
+                                {{recv.raysOnly,
+                                  send.hitsOnly,
+                                  needHitIDs?send.hitIDs:nullptr,
+                                  (int)numRaysReceived}},
+                                rngSeed,/*initHits*/true);
       rtc->sync();
 
       // ------------------------------------------------------------------
@@ -315,14 +264,15 @@ namespace BARNEY_NS {
         if (count == 0) continue;
         const size_t ofs = size_t(r)*numRays;
         __rtc_launch(rtc,galaxyReduceHits,divRoundUp(count,128),128,
-                     queue.hits,(const int *)rayIDs+ofs,
-                     (const Hit *)recv.hitsOnly+ofs,count);
-        if (needHitIDs)
-          __rtc_launch(rtc,galaxyReduceHitIDs,divRoundUp(count,128),128,
-                       queue.hitIDs,(const int *)rayIDs+ofs,
-                       (const HitIDs *)recv.hitIDs+ofs,count);
+                     hits,ourHitIDs,
+                     (const int *)rayIDs+ofs,
+                     (const Hit *)recv.hitsOnly+ofs,
+                     (const HitIDs *)(needHitIDs?recv.hitIDs+ofs:nullptr),
+                     count);
       }
       rtc->sync();
+      
+      rayQueue->traced = { rays, hits, ourHitIDs };
     }
 
   }

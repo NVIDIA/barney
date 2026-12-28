@@ -12,12 +12,14 @@ namespace BARNEY_NS {
   namespace native {
 
     /*! given 'numSets' consecutive sets of 'nRays' hits each (one
-        set per peer that traced the same rays), write the closest one
-        into 'out'. 'out' may be the same as 'in' (ie, first set) */
+        set per peer that traced the same rays), reduce those to the
+        closest ones, and write these into the first set. If hitIDs are
+        given (ie, not null) those must be in the same order, and get
+        reduced to those of the closest hits. */
     __rtc_global
     void reduceHits(const rtc::ComputeInterface &ci,
-                    Hit *out,
-                    const Hit *in,
+                    Hit    *hits,
+                    HitIDs *hitIDs,
                     int nRays,
                     int numSets)
     {
@@ -25,52 +27,16 @@ namespace BARNEY_NS {
       int tid = ci.getLaunchIndex().x;
       if (tid >= nRays) return;
 
-      Hit closest = in[tid];
-      for (int set=1;set<numSets;set++) {
-        const Hit &cand = in[set*nRays+tid];
-        if (cand.tHit < closest.tHit)
-          closest = cand;
-      }
-      out[tid] = closest;
-#endif
-    }
-
-    /*! reset hit IDs to 'no hit yet', so the trace kernel's
-        closest-depth test works on freshly received rays */
-    __rtc_global
-    void initHitIDs(const rtc::ComputeInterface &ci,
-                    HitIDs *hitIDs,
-                    int N)
-    {
-#if RTC_DEVICE_CODE
-      int tid = ci.getLaunchIndex().x;
-      if (tid >= N) return;
-      hitIDs[tid] = {BARNEY_INF,-1,-1,-1};
-#endif
-    }
-
-    /*! given 'numSets' consecutive sets of 'nRays' hit IDs each
-        (one set per peer that traced the same rays), write the
-        closest one (by ID-pass depth) into 'out'. 'out' may be the
-        same as 'in' (ie, first set) */
-    __rtc_global
-    void reduceHitIDs(const rtc::ComputeInterface &ci,
-                      HitIDs *out,
-                      const HitIDs *in,
-                      int nRays,
-                      int numSets)
-    {
-#if RTC_DEVICE_CODE
-      int tid = ci.getLaunchIndex().x;
-      if (tid >= nRays) return;
-
-      HitIDs closest = in[tid];
-      for (int set=1;set<numSets;set++) {
-        const HitIDs &cand = in[set*nRays+tid];
-        if (cand.depth < closest.depth)
-          closest = cand;
-      }
-      out[tid] = closest;
+      int closest = 0;
+      for (int set=1;set<numSets;set++)
+        if (hits[size_t(set)*nRays+tid].tHit
+            < hits[size_t(closest)*nRays+tid].tHit)
+          closest = set;
+      if (closest == 0) return;
+      
+      hits[tid] = hits[size_t(closest)*nRays+tid];
+      if (hitIDs)
+        hitIDs[tid] = hitIDs[size_t(closest)*nRays+tid];
 #endif
     }
 
@@ -103,29 +69,37 @@ namespace BARNEY_NS {
       return &perLogical[device->deviceIdx];
     }
 
-    void MPIAll2all::ensureAllOurQueuesAreLargeEnough()
+    MPIAll2all::~MPIAll2all()
     {
       for (auto device : context->devices) {
-        auto rtc = device->rtc;
+        SetActiveGPU forDuration(device);
         PLD *pld = getPLD(device);
-        size_t ourRequiredQueueSize
-          = device->rayQueue->size * context->topo->islandSize();
-        if (ourRequiredQueueSize > pld->currentSize) {
-          std::cout << "resizing ray queues from " << pld->currentSize << " to " << ourRequiredQueueSize << std::endl;
-          if (pld->recv.raysOnly) rtc->freeMem(pld->recv.raysOnly);
-          if (pld->send.hitsOnly) rtc->freeMem(pld->send.hitsOnly);
-          if (pld->recv.hitsOnly) rtc->freeMem(pld->recv.hitsOnly);
-          if (pld->send.hitIDs) rtc->freeMem(pld->send.hitIDs);
-          if (pld->recv.hitIDs) rtc->freeMem(pld->recv.hitIDs);
-        
-          size_t N = ourRequiredQueueSize;
-          pld->recv.raysOnly = (Ray*)rtc->allocMem(N*sizeof(Ray));
-          pld->send.hitsOnly = (Hit*)rtc->allocMem(N*sizeof(Hit));
-          pld->recv.hitsOnly = (Hit*)rtc->allocMem(N*sizeof(Hit));
-          pld->send.hitIDs = (HitIDs*)rtc->allocMem(N*sizeof(HitIDs));
-          pld->recv.hitIDs = (HitIDs*)rtc->allocMem(N*sizeof(HitIDs));
-        
-          pld->currentSize = N;
+        for (auto buffers : { &pld->send, &pld->recv }) {
+          freeArray(device,buffers->raysOnly);
+          freeArray(device,buffers->hitsOnly);
+          freeArray(device,buffers->hitIDs);
+        }
+      }
+    }
+
+    void MPIAll2all::allocBuffers(bool needHitIDs)
+    {
+      for (auto device : context->devices) {
+        SetActiveGPU forDuration(device);
+        PLD *pld = getPLD(device);
+        /* every device in this island has the same queue size, so this
+           is both the max number of rays we can receive, and the max
+           number of hits we can get back for our own ones */
+        const size_t N
+          = size_t(device->rayQueue->size) * context->topo->islandSize();
+        if (!pld->recv.raysOnly) {
+          allocArray(device,pld->recv.raysOnly,N);
+          allocArray(device,pld->send.hitsOnly,N);
+          allocArray(device,pld->recv.hitsOnly,N);
+        }
+        if (needHitIDs && !pld->send.hitIDs) {
+          allocArray(device,pld->send.hitIDs,N);
+          allocArray(device,pld->recv.hitIDs,N);
         }
       }
     }
@@ -188,41 +162,19 @@ namespace BARNEY_NS {
                                           uint32_t rngSeed,
                                           bool needHitIDs)
     {
-      auto topo = context->topo;
-
-      for (auto device : context->devices) {
-        SetActiveGPU forDuration(device);
-        PLD *pld = getPLD(device);
-        if (needHitIDs)
-          __rtc_launch(device->rtc,
-                       initHitIDs,
-                       divRoundUp(pld->numRemoteRaysReceived,1024),1024,
-                       // args
-                       pld->send.hitIDs,
-                       pld->numRemoteRaysReceived);
-      }
-    
+      /* trace the received rays straight out of the receive buffer, and
+         have trace write the hits (and hit IDs) straight into the
+         buffers we'll send back to the rays' owners */
+      std::vector<Context::RaysToTrace> raysToTrace;
       for (auto device : context->devices) {
         PLD *pld = getPLD(device);
-      
         device->rtc->sync();
-        // receiveAndShadeWriteQueue
-        pld->savedOriginalRayCount = device->rayQueue->numActive;
-        pld->savedOriginalRays = device->rayQueue->traceAndShadeReadQueue.rays;
-        pld->savedOriginalHits = device->rayQueue->traceAndShadeReadQueue.hits;
-        pld->savedOriginalHitIDs = device->rayQueue->traceAndShadeReadQueue.hitIDs;
-        /* trace the received rays straight out of the receive buffer,
-           and have trace write the hits straight into the buffer
-           we'll send back to the rays' owners */
-        device->rayQueue->traceAndShadeReadQueue.rays = pld->recv.raysOnly;
-        device->rayQueue->traceAndShadeReadQueue.hits = pld->send.hitsOnly;
-        /* have trace write hit IDs straight into the buffer we'll
-           send back to the rays' owners */
-        device->rayQueue->traceAndShadeReadQueue.hitIDs = pld->send.hitIDs;
-        device->rayQueue->numActive = pld->numRemoteRaysReceived;
+        raysToTrace.push_back({pld->recv.raysOnly,
+                               pld->send.hitsOnly,
+                               needHitIDs?pld->send.hitIDs:nullptr,
+                               pld->numRemoteRaysReceived});
       }
-
-      context->traceRaysLocally(worlds,rngSeed,needHitIDs,/*initHits*/true);
+      context->traceRaysLocally(worlds,raysToTrace,rngSeed,/*initHits*/true);
     }
   
 
@@ -231,7 +183,7 @@ namespace BARNEY_NS {
       auto topo = context->topo;
       auto &world = context->world;
 
-      /* our rays get sent straight out of our ray queue */
+      /* our rays get sent straight out of our emit queue */
       if (opt_mpi) {
         std::vector<int> recvOffsets(world.size);
         std::vector<int> recvCounts(world.size);
@@ -246,7 +198,7 @@ namespace BARNEY_NS {
         pld->numRemoteRaysReceived = 0;      
         int myRayCount = device->rayQueue->numActive;
         // have ray count, can compute send buf and send count:
-        const void *sendBuf = device->rayQueue->traceAndShadeReadQueue.rays;
+        const void *sendBuf = device->rayQueue->emitRays;
         int sendCount = myRayCount * sizeof(Ray);
         void *recvBuf = pld->recv.raysOnly;
         int recvOfs = 0;
@@ -282,7 +234,7 @@ namespace BARNEY_NS {
             if (peer == device->_globalRank) {
               if (recvCount > 0) {
                 device->rtc->copyAsync(pld->recv.raysOnly+recvOfs,
-                                       device->rayQueue->traceAndShadeReadQueue.rays,
+                                       device->rayQueue->emitRays,
                                        recvCount*sizeof(Ray));
               }
             } else {
@@ -306,7 +258,7 @@ namespace BARNEY_NS {
             } else {
               if (myRayCount) {
                 world.send(peerDev.worldRank,(peerDev.local << 8) + ourDev.local,
-                           device->rayQueue->traceAndShadeReadQueue.rays,
+                           device->rayQueue->emitRays,
                            myRayCount,req);
                 requests.push_back(req);
               }
@@ -337,7 +289,7 @@ namespace BARNEY_NS {
         device->rtc->sync();
         auto pld = getPLD(device);
         int myGID = device->globalRank();
-        int myRayCount = pld->savedOriginalRayCount;
+        int myRayCount = device->rayQueue->numActive;
         int sendOfs = 0;
         int recvOfs = 0;
         void *recvBuf = (pld->recv.*buffer);
@@ -382,7 +334,7 @@ namespace BARNEY_NS {
           int myGID = device->globalRank();
           auto &ourDev  = topo->allDevices[myGID];
 
-          int myRayCount = pld->savedOriginalRayCount;
+          int myRayCount = device->rayQueue->numActive;
           const std::vector<int> &peers
             = topo->islands[topo->islandOf[device->globalRank()]];
           int sendOfs = 0;
@@ -426,39 +378,38 @@ namespace BARNEY_NS {
       }
     }
 
-    // step 5: merge all the received hits back with the rays that
-    // spawend them, and write them into local ray queue.
-    void MPIAll2all::mergeReceivedHitsWithOriginalRays(bool needHitIDs)
+    // step 5: reduce the hits we received to the closest ones, and
+    // tell shade where to find those (and the rays they belong to)
+    void MPIAll2all::reduceReceivedHits(bool needHitIDs)
     {
-      // auto &world = context->world;
       auto topo = context->topo;
-      int islandSize = context->topo->islandSize();
+      const int islandSize = topo->islandSize();
 
       for (auto device : context->devices) {
         SetActiveGPU forDuration(device);
         PLD *pld = getPLD(device);
-        int myRayCount = pld->savedOriginalRayCount;
-        __rtc_launch(device->rtc,
-                     reduceHits,
-                     divRoundUp(myRayCount,128),128,
-                     // args
-                     pld->savedOriginalHits,
-                     (const Hit *)pld->recv.hitsOnly,
-                     myRayCount,
-                     islandSize);
-        if (needHitIDs)
+        const int myRayCount = device->rayQueue->numActive;
+        HitIDs *hitIDs = needHitIDs ? pld->recv.hitIDs : nullptr;
+        if (myRayCount > 0)
           __rtc_launch(device->rtc,
-                       reduceHitIDs,
+                       reduceHits,
                        divRoundUp(myRayCount,128),128,
                        // args
-                       pld->savedOriginalHitIDs,
-                       (const HitIDs *)pld->recv.hitIDs,
+                       pld->recv.hitsOnly,
+                       hitIDs,
                        myRayCount,
                        islandSize);
-        device->rayQueue->numActive = myRayCount;
-        device->rayQueue->traceAndShadeReadQueue.rays = pld->savedOriginalRays;
-        device->rayQueue->traceAndShadeReadQueue.hits = pld->savedOriginalHits;
-        device->rayQueue->traceAndShadeReadQueue.hitIDs = pld->savedOriginalHitIDs;
+
+        /* the rays we received also include our own ones, so shade can
+           read them from there; which leaves the emit queue available
+           for writing new rays */
+        size_t ourOffset = 0;
+        const int ourIslandRank = topo->islandRankOf[device->globalRank()];
+        for (int i=0;i<ourIslandRank;i++)
+          ourOffset += pld->perIslandPeer.rayCount[i];
+        device->rayQueue->traced = {
+          pld->recv.raysOnly+ourOffset, pld->recv.hitsOnly, hitIDs
+        };
       }
 
       for (auto device : context->devices)
@@ -468,16 +419,12 @@ namespace BARNEY_NS {
   
     void MPIAll2all::traceRays(const std::vector<World *> &worlds, uint32_t rngSeed, bool needHitIDs)
     {
-      double t0 = getCurrentTime();
-      ensureAllOurQueuesAreLargeEnough();
+      allocBuffers(needHitIDs);
       exchangeHowManyRaysEachDeviceHas();
-    
       sendAndReceiveRays();
-    
       traceAllReceivedRays(worlds,rngSeed,needHitIDs);
-    
       sendAndReceiveHits(needHitIDs);
-      mergeReceivedHitsWithOriginalRays(needHitIDs);
+      reduceReceivedHits(needHitIDs);
     }
   
   }

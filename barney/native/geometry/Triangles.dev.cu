@@ -43,26 +43,6 @@ namespace BARNEY_NS {
           return;
         }
 
-        // ------------------------------------------------------------------
-        if (globals.hitIDs) {
-          /* ID buffer rendering writes IDs no matter what transparency */
-          const int rayID
-            = ti.getLaunchIndex().x
-            + ti.getLaunchDims().x
-            * ti.getLaunchIndex().y;
-          if (depth < globals.hitIDs[rayID].depth) {
-            globals.hitIDs[rayID].primID = primID;
-            globals.hitIDs[rayID].instID
-              = world.instIDToUserInstID
-              ? world.instIDToUserInstID[instID]
-              : instID;
-            globals.hitIDs[rayID].objID  = self.userID;
-            globals.hitIDs[rayID].depth  = depth;
-          }
-        }
-        // ------------------------------------------------------------------
-
-      
         vec3i triangle = self.indices[primID];
         vec3f v0 = self.vertices[triangle.x];
         vec3f v1 = self.vertices[triangle.y];
@@ -192,6 +172,8 @@ namespace BARNEY_NS {
         }
         material.setHit(ray,hitData,world.samplers,dbg,
                         ray.canReportTransparency ? coverage : 1.f);
+        OptixGlobals::recordHitIDs(globals,ray,ti,
+                                   primID,instID,self.userID);
       }
 #endif
     };

@@ -72,13 +72,6 @@ namespace BARNEY_NS {
       return std::make_shared<LocalFB>(this);
     }
 
-    /*! returns how many rays are active in all ray queues, across all
-      devices and, where applicable, across all ranks */
-    int LocalContext::numRaysActiveGlobally()
-    {
-      return numRaysActiveLocally();
-    }
-
     int LocalContext::maxAcrossAllRanks(int value)
     {
       return value;

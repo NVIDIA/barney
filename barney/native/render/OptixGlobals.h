@@ -43,9 +43,31 @@ namespace BARNEY_NS {
           + hit_t * (vec3f)ti.getWorldRayDirection();
         return dot(vec3f(cp.x, cp.y, cp.z), hitPos) + cp.w < 0.f;
       }
+
+      /*! has to be called for every hit that gets written to the ray, to
+          also record that hit's IDs (if this ray needs them) */
+      static inline __rtc_device
+      void recordHitIDs(const OptixGlobals &globals,
+                        const MergedRay &ray,
+                        const rtc::TraceInterface &ti,
+                        int primID, int instID, int userID)
+      {
+        if (!globals.hitIDs || !ray.writesAuxChannels) return;
+        const int rayID
+          = ti.getLaunchIndex().x
+          + ti.getLaunchDims().x
+          * ti.getLaunchIndex().y;
+        HitIDs &out = globals.hitIDs[rayID];
+        out.primID = primID;
+        out.instID
+          = globals.world.instIDToUserInstID
+          ? globals.world.instIDToUserInstID[instID]
+          : instID;
+        out.objID  = userID;
+      }
 #endif
 
-      /*! the current ray queue for the traceRays() kernel */
+      /*! the rays for the traceRays() kernel to trace */
       Ray             *rays;
       /*! the hits for these rays; trace writes the closest hit it
           found into these */
@@ -56,7 +78,7 @@ namespace BARNEY_NS {
           (this is what the ray-cycling methods use for all but the
           first trace) */
       int              initHits;
-      /*! info for primid/geomid/instid info; may be null if not required */
+      /*! IDs for each of the hits; null if no ray needs them */
       HitIDs          *hitIDs;
 
       /*! number of ryas in the queue */

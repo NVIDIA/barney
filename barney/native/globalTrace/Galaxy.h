@@ -31,14 +31,14 @@ namespace BARNEY_NS {
                      uint32_t rngSeed,
                      bool needHitIDs) override;
 
-      /*! make sure the rank-major buffers (numRanks slots of our
-          queue size each) are large enough for our ray queue */
-      void ensureAllOurQueuesAreLargeEnough();
-      /*! make sure the buffers that hold the rays we received (and
-          the hits we produce for them) can hold the given number of
-          rays; other ranks' queues may be larger than ours, so this
-          gets checked every trace */
-      void ensureReceiveBuffersAreLargeEnough(size_t numRaysReceived);
+      /*! make sure all buffers we need are allocated */
+      void allocBuffers(bool needHitIDs);
+
+      /*! our own rays, and the closest hits (and, only if required, hit
+          IDs) found for those */
+      Ray    *rays   = 0;
+      Hit    *hits   = 0;
+      HitIDs *hitIDs = 0;
 
       struct Buffers {
         Ray    *raysOnly = 0;
@@ -57,11 +57,6 @@ namespace BARNEY_NS {
       int *rayIDs     = 0;
       /*! device-side: how many of our rays go to each rank */
       int *rankCounts = 0;
-
-      /*! capacity (in rays) of the rank-major buffers */
-      size_t currentSize = 0;
-      /*! capacity (in rays) of the received-rays buffers */
-      size_t currentRecvSize = 0;
 
       MPIContext *const context;
       Device     *const device;

@@ -44,10 +44,6 @@ namespace BARNEY_NS {
       // for debugging ...
       void barrier(bool warn=true) override;
 
-      /*! returns how many rays are active in all ray queues, across all
-        devices and, where applicable, across all ranks */
-      int numRaysActiveGlobally() override;
-
       /*! max of given value across all (worker) ranks */
       int maxAcrossAllRanks(int value) override;
 

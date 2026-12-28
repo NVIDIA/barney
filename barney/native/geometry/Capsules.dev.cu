@@ -321,22 +321,8 @@ namespace BARNEY_NS {
         // ... store the hit in the ray, rqs-style ...
         material.setHit(ray,hitData,world.samplers,ray.dbg(),
                         ray.canReportTransparency ? coverage : 1.f);
-        if (globals.hitIDs) {
-          const int rayID
-            = ti.getLaunchIndex().x
-            + ti.getLaunchDims().x
-            * ti.getLaunchIndex().y;
-          /* keep closest (ID-pass) hit only, and record its depth */
-          if (hit_t < globals.hitIDs[rayID].depth) {
-            globals.hitIDs[rayID].primID = primID;
-            globals.hitIDs[rayID].instID
-              = world.instIDToUserInstID
-              ? world.instIDToUserInstID[instID]
-              : instID;
-            globals.hitIDs[rayID].objID  = self.userID;
-            globals.hitIDs[rayID].depth  = hit_t;
-          }
-        }
+        OptixGlobals::recordHitIDs(globals,ray,ti,
+                                   primID,instID,self.userID);
 
       }
 #endif

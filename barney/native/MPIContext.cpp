@@ -177,13 +177,6 @@ namespace BARNEY_NS {
       return std::make_shared<DistFB>(this);
     }
 
-    /*! returns how many rays are active in all ray queues, across all
-      devices and, where applicable, across all ranks */
-    int MPIContext::numRaysActiveGlobally()
-    {
-      return workers.allReduceAdd(numRaysActiveLocally());
-    }
-
     int MPIContext::maxAcrossAllRanks(int value)
     {
       return workers.allReduceMax(value);

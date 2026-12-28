@@ -23,30 +23,26 @@ namespace BARNEY_NS {
                     vec2i fbSize,
                     AccumTile *accumTiles,
                     AuxTiles auxTiles,
-                    int accumID,
-                    RayQueue::DD rayQueue,
-                    // SingleQueue readQueue,
-                    // int numRays,
-                    // SingleQueue writeQueue,
-                    // int *d_nextWritePos,
-                    int generation)
+                    RayQueue::DD rayQueue)
     {
 #if RTC_DEVICE_CODE
       const uint32_t tid = rt.getLaunchIndex().x;
-      if (tid >= rayQueue.currentGen.numActive)
+      if (tid >= rayQueue.numRays)
         return;
-      HitIDs   *hitIDs = rayQueue.currentGen.hitIDs;
       /* shading still operates on merged rays; build one from this
          ray and the hit that trace found for it */
       MergedRay ray
-        = makeMergedRay(rayQueue.currentGen.rays[tid],
-                        rayQueue.currentGen.hits[tid]);
-      PathState state  = rayQueue.currentGen.states[tid];
+        = makeMergedRay(rayQueue.rays[tid],
+                        rayQueue.hits[tid]);
+      PathState state  = rayQueue.states[tid];
+      const int  generation        = state.generation;
+      const bool hadHit            = ray.hadHit();
+      const bool writesAuxChannels = ray.writesAuxChannels;
       const float opacity
-        = ray.hadHit()
+        = hadHit
         ? ray.hitOpacity
         : 1.f;
-      /*! value to be written into (or added to) the alpha channel; only
+      /*! value to be added to the alpha channel; only
           straight-visibility rays ever contribute to that. Throughput
           of those is always gray, since all they ever do is pass
           through transparent surfaces. */
@@ -58,9 +54,8 @@ namespace BARNEY_NS {
               ? opacity
               : /* if not hit, alpha comes from background*/state.miss.alpha));
       const float incomingZ = ray.tMax;
-      /* this is used for shading, but for generation==0 is ALSO
-         written into the normal buffer, so make sure it's initialized
-         even if there is no hit */
+      /* this gets written into the normal buffer, so make sure it's
+         initialized even if there is no hit */
       const vec3f incomingN
         = ray.hadHit()
         ? ray.getShadingNormal()
@@ -86,8 +81,7 @@ namespace BARNEY_NS {
                             transparencyState,
                             ray,
                             state,
-                            rayQueue.currentGen.rays[tid].tMax,
-                            generation);
+                            rayQueue.rays[tid].tMax);
         state.throughput = state.throughput * opacity;
       }
 
@@ -119,56 +113,74 @@ namespace BARNEY_NS {
         + (int)haveBounceRay
         + (int)haveTransparencyRay;
       if (numRaysToWrite > 0) {
-        QueueCounters *counters = rayQueue.nextGen.counters;
-        int writePos = rt.atomicAdd(&counters->numActive, numRaysToWrite);
-        if (maxTransparencySteps > 0) {
-          /* only needed for computing how large the queue has to be */
-          if (haveShadowRay)
-            rt.atomicAdd(&counters->numShadow, 1);
-          if (haveTransparencyRay && transparencyRay.canReportTransparency)
-            rt.atomicAdd(&counters->numCanReportTransparency, 1);
-        }
+        const int numTransparencyStepsLeft
+          = maxTransparencySteps - (generation+1);
+        const int sumWeights
+          = (haveBounceRay
+             ? RayQueue::weightOfBounceRay : 0)
+          + (haveTransparencyRay
+             ? RayQueue::weightOfStraightRay(numTransparencyStepsLeft) : 0);
+        auto &emit = rayQueue.emit;
+        int writePos = rt.atomicAdd(&emit.counters->numActive, numRaysToWrite);
+        if (sumWeights > 0)
+          rt.atomicAdd(&emit.counters->sumWeights, sumWeights);
         /* write shadow ray to output queue, but only if valid */
         if (haveShadowRay) {
-          /* no need to write hitIDs, shadow rays never write those anyway */
-          rayQueue.nextGen.rays[writePos]   = getRay(shadowRay);
-          rayQueue.nextGen.states[writePos] = shadowState;
+          shadowState.generation = generation+1;
+          emit.rays[writePos]   = getRay(shadowRay);
+          emit.states[writePos] = shadowState;
           ++writePos;
         }
         /* write bounce ray to output queue, but only if valid */
         if (haveBounceRay) {
-          rayQueue.nextGen.rays[writePos]   = getRay(ray);
-          rayQueue.nextGen.states[writePos] = state;
+          state.generation = generation+1;
+          emit.rays[writePos]   = getRay(ray);
+          emit.states[writePos] = state;
           ++writePos;
         }
         if (haveTransparencyRay) {
-          rayQueue.nextGen.rays[writePos]   = getRay(transparencyRay);
-          rayQueue.nextGen.states[writePos] = transparencyState;
+          transparencyState.generation = generation+1;
+          emit.rays[writePos]   = getRay(transparencyRay);
+          emit.states[writePos] = transparencyState;
         }
       }
       const int tileID = int(state.pixelID / pixelsPerTile);
       const int tileOfs = int(state.pixelID % pixelsPerTile);
       vec4f &out = accumTiles[tileID].accum[tileOfs];
-      if (accumID == 0 && generation == 0) {
-        // aux tiles will only get written for first ray through each
-        // pixel (which should be center pixel). colors will get
-        // accumulated (ie averaged) over multiple frames, but for
-        // alpha, normal, and IDs 'averaging' doesn't really make
-        // sense
-        out = vec4f(fragment.x, fragment.y, fragment.z, alpha);
+      /* tiles got cleared before the first sample, and waves can mix
+         different samples of the same pixel, so this always has to
+         accumulate */
+      if (fragment.x > 0.f)
+        rt.atomicAdd(&out.x, fragment.x);
+      if (fragment.y > 0.f)
+        rt.atomicAdd(&out.y, fragment.y);
+      if (fragment.z > 0.f)
+        rt.atomicAdd(&out.z, fragment.z);
+      /* 'averaging' doesn't really make sense for alpha, so that only
+         comes from the first sample; but has to include whatever that
+         sample's path finds behind transparent surfaces */
+      if (alpha > 0.f
+          && (state.isFirstSample || !DO_AUX_CHANNELS_ONLY_ON_FIRST_FRAME))
+        rt.atomicAdd(&out.w, alpha);
+      
+      if (writesAuxChannels) {
+        // aux tiles will only get written by the first ray through each
+        // pixel (which should be center pixel)
+        const HitIDs ids
+          = rayQueue.hitIDs
+          ? rayQueue.hitIDs[tid]
+          : HitIDs();
         accumTiles[tileID].normal[tileOfs] = incomingN;
         if (auxTiles.depth)
-          auxTiles.depth[tileID].f[tileOfs]   =
-            //incomingZ;
-            hitIDs[tid].depth;
+          auxTiles.depth[tileID].f[tileOfs]   = hadHit ? incomingZ : BARNEY_INF;
         if (auxTiles.primID)
-          auxTiles.primID[tileID].ui[tileOfs] = hitIDs[tid].primID;
+          auxTiles.primID[tileID].ui[tileOfs] = ids.primID;
         if (auxTiles.objID)
-          auxTiles.objID[tileID].ui[tileOfs]  = hitIDs[tid].objID;
+          auxTiles.objID[tileID].ui[tileOfs]  = ids.objID;
         if (auxTiles.instID)
-          auxTiles.instID[tileID].ui[tileOfs] = hitIDs[tid].instID;
-        if (auxTiles.motion && camera.haveMotionMatrices && incomingZ < 1e19f) {
-          const int instID = hitIDs[tid].instID;
+          auxTiles.instID[tileID].ui[tileOfs] = ids.instID;
+        if (auxTiles.motion && camera.haveMotionMatrices && hadHit) {
+          const int instID = ids.instID;
           const vec3f worldHit = ray.P;
           const vec3f prevWorld =
             world.motionDeltas && instID >= 0 && instID < world.numMotionDeltas
@@ -187,116 +199,14 @@ namespace BARNEY_NS {
           auxTiles.motion[tileID].mv[tileOfs] =
             vec2f(delta.x * fbSize.x, delta.y * fbSize.y);
         }
-      } else {
-#if DO_AUX_CHANNELS_ONLY_ON_FIRST_FRAME
-        /* aux channels only get written in first frame, and by the
-           primary ray; but alpha also has to include whatever that
-           ray's path finds behind transparent surfaces */
-        if (accumID == 0 && alpha > 0.f)
-          rt.atomicAdd(&out.w, alpha);
-#else
-        /* iw - this is debatable: currently alpha channel and aux
-           tiles will always get updated/accumulated across multiple
-           accumulated frames. this means that after N frames the
-           depth channel will show the closest of all N frames' depth
-           - and the alpha one the average alpha of all N frames -
-           rather than just the first frame's. this may be
-           undesirable */
-        if (alpha > 0.f)
-          rt.atomicAdd(&out.w, alpha);
-        if (generation == 0) {
-          if (auxTiles.depth && incomingZ < auxTiles.depth[tileID].f[tileOfs])
-            auxTiles.depth[tileID].f[tileOfs] = incomingZ;
-        }
-#endif
-        
-        /* any non-zero _fragment_ will always get accumulated, for every
-           wave and every genertaion */
-        if (fragment.x > 0.f)
-          rt.atomicAdd(&out.x, fragment.x);
-        if (fragment.y > 0.f)
-          rt.atomicAdd(&out.y, fragment.y);
-        if (fragment.z > 0.f)
-          rt.atomicAdd(&out.z, fragment.z);
       }
 #endif
-    }
-    
-    /*! computes how many rays shading the given rays can at most
-        generate, given the hits that trace found for them */
-    __rtc_global
-    void _countShadeOutputBound(const rtc::ComputeInterface &rt,
-                                const Ray *rays,
-                                const Hit *hits,
-                                int numRays,
-                                int *pBound)
-    {
-#if RTC_DEVICE_CODE
-      const int tid = rt.getLaunchIndex().x;
-      if (tid >= numRays) return;
-      if (rays[tid].isShadowRay) return;
-      const Hit &hit = hits[tid];
-      if (hit.bsdfType == PackedBSDF::INVALID) return;
-      const bool isTransparent = hit.opacity < 4095;
-      rt.atomicAdd(pBound, isTransparent ? 3 : 2);
-#endif
-    }
-
-    int RayQueue::computeExactShadeOutputBound()
-    {
-      if (numActive == 0) return 0;
-      SetActiveGPU forDuration(device);
-      resetWriteQueue();
-      const int bs = 1024;
-      __rtc_launch(device->rtc,
-                   _countShadeOutputBound,
-                   divRoundUp(numActive,bs),bs,
-                   (const Ray *)traceAndShadeReadQueue.rays,
-                   (const Hit *)traceAndShadeReadQueue.hits,
-                   numActive,
-                   &d_counters->shadeOutputBound);
-      device->rtc->copyAsync(h_counters,d_counters,sizeof(QueueCounters));
-      device->rtc->sync();
-      return h_counters->shadeOutputBound;
-    }
-
-    void Context::ensureRayQueuesLargeEnoughForShading(int generation)
-    {
-      /* without transparency rays every pixel can only ever have one
-         bounce and one shadow ray, which is what the queues always have
-         space for. With them, the most space is needed when shading
-         generation maxTransparencySteps; after that no path can split
-         any more, so the number of rays can only go down */
-      if (maxTransparencySteps == 0 || generation > maxTransparencySteps)
-        return;
-
-      int required = 0;
-      for (auto device : devices) {
-        RayQueue *rayQueue = device->rayQueue;
-        int bound = rayQueue->cheapShadeOutputBound();
-        if (bound > rayQueue->size)
-          bound = rayQueue->computeExactShadeOutputBound();
-        required = std::max(required,bound);
-      }
-      /* global trace requires that all queues, on all devices and all
-         ranks, are of the same size - so all have to grow if any does */
-      required = maxAcrossAllRanks(required);
-      for (auto device : devices) {
-        RayQueue *rayQueue = device->rayQueue;
-        if (required > rayQueue->size)
-          /* grow by at least 25%, to not re-alloc in every frame if,
-             say, the camera slowly moves towards a transparent object */
-          rayQueue->growAndKeepActiveRays
-            (std::max(required,rayQueue->size+rayQueue->size/4));
-      }
     }
     
     void Context::shadeRaysLocally(const std::vector<Renderer *> &renderers,
                                    const std::vector<World *> &worlds,
                                    Camera *camera,
-                                   FrameBuffer *fb,
-                                   int generation,
-                                   uint32_t rngSeed)
+                                   FrameBuffer *fb)
     {
       assert(renderers.size() == devices.size());
       assert(worlds.size() == devices.size());
@@ -307,7 +217,7 @@ namespace BARNEY_NS {
         auto device = devices[did];
         SetActiveGPU forDuration(device);
         RayQueue *rayQueue = device->rayQueue;
-        rayQueue->resetWriteQueue();
+        rayQueue->beginEmit();
         const int numRays = rayQueue->numActive;
         if (numRays == 0)
           continue;
@@ -319,10 +229,10 @@ namespace BARNEY_NS {
         if (FromEnv::logQueues)
           std::cout << "#bn" << myRank() << ": ## ray queue kernel SHADE "
                     << std::endl
-                    << "  from " << rayQueue->traceAndShadeReadQueue.rays << " + "
-                    << rayQueue->traceAndShadeReadQueue.states << std::endl
-                    << "  to " << rayQueue->receiveAndShadeWriteQueue.rays
-                    << " + " << rayQueue->receiveAndShadeWriteQueue.states
+                    << "  from " << rayQueue->traced.rays << " + "
+                    << rayQueue->tracedStates << std::endl
+                    << "  to " << rayQueue->emitRays
+                    << " + " << rayQueue->emitStates
                     << std::endl;
         __rtc_launch(/* device     */device->rtc,
                      /* kernel     */_shadeRays,
@@ -334,15 +244,11 @@ namespace BARNEY_NS {
                      fbSize,
                      devFB->accumTiles,
                      devFB->auxTiles,
-                     (int)fb->accumID,
-                     rayQueue->getDD(),
-                     generation);
+                     rayQueue->getDD());
       }
       for (auto device : this->devices) {
         SetActiveGPU forDuration(device);
-        device->rtc->sync();
-        device->rayQueue->swapAfterShade();
-        device->rayQueue->readCounters();
+        device->rayQueue->finishEmit();
       }
     }
     

@@ -17,11 +17,6 @@
 
 namespace BARNEY_NS {
   namespace native {
-    /*! generates a new wave-front of rays, to be written to
-      'rayQueue[]', at (atomically incrementable) positoin
-      *d_count. This kernel operates on *tiles* (not complete frames);
-      the list of tiles to generate rays for is passed in 'tileDescs';
-      there will be one cuda block per tile */
 #if RTC_DEVICE_CODE
     inline __rtc_device
     vec3f uvToWorld(const affine3f &toWorld,
@@ -40,28 +35,29 @@ namespace BARNEY_NS {
     }
 #endif
 
+    /*! generates the next 'numRays' primary rays for a frame, starting
+        with the 'firstRay'th. A frame's rays are ordered by sample
+        first, then by tile, then by pixel within that tile. */
     __rtc_global
     void _generateRays(const rtc::ComputeInterface &rt,
                        Camera::DD camera,
                        Renderer::DD renderer,
-/*! a unique random number seed value for pixel
-  and lens jitter; probably just accumID */
-                       int accumID,
-/*! full frame buffer size, to check if a given
-  tile's pixel ID is still valid */
+                       /*! accumID of this frame's first sample */
+                       int firstAccumID,
+                       /*! full frame buffer size, to check if a given
+                         tile's pixel ID is still valid */
                        vec2i fbSize,
-/*! pointer to a device-side int that tracks the
-  next write position in the 'write' ray
-  queue; can be atomically incremented on the
-  device */
-                       int *d_count,
-/*! pointer to device-side ray queue to write
-  newly generated raysinto */
-                       SingleQueue rayQueue,
-/*! tile descriptors for the tiles that the
-  frame buffer owns on this device; rays
-  should only get generated for these tiles */
+                       /*! where to write the rays (and their path
+                         states) to */
+                       Ray       *raysOut,
+                       PathState *statesOut,
+                       size_t firstRay,
+                       int    numRays,
+                       /*! tile descriptors for the tiles that the
+                         frame buffer owns on this device; rays
+                         should only get generated for these tiles */
                        TileDesc *tileDescs,
+                       int       numTiles,
                        bool enablePerRayDebug
                       )
 #if !RTC_DEVICE_CODE
@@ -69,8 +65,14 @@ namespace BARNEY_NS {
 #else
     {
       // ------------------------------------------------------------------
-      int tileID   = rt.getBlockIdx().x;
-      int lPixelID = rt.getThreadIdx().x;
+      const int launchID = rt.getLaunchIndex().x;
+      if (launchID >= numRays) return;
+      const size_t raysPerSample = size_t(numTiles) * pixelsPerTile;
+      const size_t rayInFrame    = firstRay + launchID;
+      const int accumID    = firstAccumID + int(rayInFrame / raysPerSample);
+      const int fbPixelID  = int(rayInFrame % raysPerSample);
+      const int tileID     = fbPixelID / pixelsPerTile;
+      const int lPixelID   = fbPixelID % pixelsPerTile;
 
       // if (tileID == 0 && lPixelID == 0)
       //   printf("pixel 0/0, accum %i\n",accumID);
@@ -82,7 +84,8 @@ namespace BARNEY_NS {
       MergedRay ray;
       PathState state;
       state.misWeight = 0.f;
-      state.pixelID = tileID * (tileSize*tileSize) + rt.getThreadIdx().x;
+      state.pixelID = fbPixelID;
+      state.isFirstSample = (accumID == 0);
       Random rand(unsigned(ix+fbSize.x*accumID),
                   unsigned(iy+fbSize.y*accumID));
       ray.rngSeed.seed(ix+accumID*fbSize.x,iy);
@@ -184,6 +187,7 @@ namespace BARNEY_NS {
       ray.isStraight            = true;
       ray.canReportTransparency = (maxTransparencySteps > 0);
       ray.isTransparencyRay     = false;
+      ray.writesAuxChannels     = (accumID == 0);
       ray.tMax        = 1e30f;
       // Apply cutting plane (disabled if w < -1e28f)
       if (renderer.cutPlane.w > -1e28f) {
@@ -254,18 +258,20 @@ namespace BARNEY_NS {
                                  bgColor.z,
                                  bgColor.w);
       state.throughput = 1.f;
-      int pos = rt.atomicAdd(d_count,1);
-
-      /* only the ray goes into the queue; its hit gets written by trace */
-      rayQueue.rays[pos] = getRay(ray);
-      rayQueue.states[pos] = state;
-      rayQueue.hitIDs[pos] = {BARNEY_INF,-1,-1,-1};
+      
+      /* write in reverse order, so that rays of the first sample (the
+         only ones that need any hit IDs) are always the last ones in
+         the queue */
+      const int pos = numRays-1-launchID;
+      raysOut[pos]   = getRay(ray);
+      statesOut[pos] = state;
     }
 #endif
   
-    void Context::generateRays(Camera *camera,
+    bool Context::generateRays(Camera *camera,
                                const std::vector<Renderer *> &renderers,
-                               FrameBuffer *fb)
+                               FrameBuffer *fb,
+                               std::vector<size_t> &numGenerated)
     {
       auto getPerRayDebug = [&]()
       {
@@ -275,41 +281,52 @@ namespace BARNEY_NS {
       static bool enablePerRayDebug = getPerRayDebug();
 
       assert(fb);
-      int accumID=fb->accumID;
+      bool haveAuxRays = false;
+      Camera::DD cameraDD = camera->getDD();
       // ------------------------------------------------------------------
       // launch all GPUs to do their stuff
       // ------------------------------------------------------------------
-      Camera::DD cameraDD = camera->getDD();
       for (auto device : devices) {
         SetActiveGPU forDuration(device);
-        TiledFB *devFB = fb->getFor(device);
-        device->rayQueue->resetWriteQueue();
+        TiledFB  *devFB    = fb->getFor(device);
+        RayQueue *rayQueue = device->rayQueue;
+        size_t   &numDone  = numGenerated[device->deviceIdx];
 
-        if (FromEnv::logQueues) {
-          std::stringstream ss;
-          ss  << "#bn(" << myRank() << "): ## ray queue op GENERATE "
-              << device->rayQueue->receiveAndShadeWriteQueue.rays
-              << " + " << device->rayQueue->receiveAndShadeWriteQueue.states
-              << std::endl;
-          std::cout << ss.str();
-        }
+        const size_t raysPerSample
+          = size_t(devFB->numActiveTilesThisGPU) * pixelsPerTile;
+        const size_t raysInFrame
+          = raysPerSample * renderers[0]->pathsPerPixel;
+        const int numNew
+          = (int)std::min(raysInFrame-numDone,
+                          (size_t)rayQueue->numPrimaryRaysWeCanAdd());
+        if (FromEnv::logQueues)
+          printf("#bn(%i): ## ray queue: adding %i primary rays to %i active\n",
+                 device->globalRank(),numNew,rayQueue->numActive);
+        if (numNew == 0) continue;
 
+        if (fb->accumID == 0 && numDone < raysPerSample)
+          haveAuxRays = true;
         __rtc_launch(//device
                      device->rtc,
                      //kernel
                      _generateRays,
                      // launch config
-                     devFB->numActiveTilesThisGPU,pixelsPerTile,
+                     divRoundUp(numNew,1024),1024,
                      // args
                      cameraDD,
                      renderers[device->deviceIdx]->getDD(),
-                     accumID,
+                     (int)fb->accumID,
                      fb->renderPixels,
-                     &device->rayQueue->d_counters->numActive,
-                     device->rayQueue->receiveAndShadeWriteQueue,
+                     rayQueue->emitRays+rayQueue->numActive,
+                     rayQueue->emitStates+rayQueue->numActive,
+                     numDone,
+                     numNew,
                      devFB->tileDescs,
+                     devFB->numActiveTilesThisGPU,
                      enablePerRayDebug
                     );
+        numDone             += numNew;
+        rayQueue->numActive += numNew;
       }
       // ------------------------------------------------------------------
       // wait for all GPUs' completion
@@ -317,17 +334,9 @@ namespace BARNEY_NS {
       for (auto device : devices) {
         SetActiveGPU forDuration(device);
         device->rtc->sync();
-        device->rayQueue->swapAfterGeneration();
-        device->rayQueue->readCounters();
-        /* raygen only counts the rays; every one of them can report
-           transparency, and none is a shadow ray */
-        device->rayQueue->numCanReportTransparency
-          = maxTransparencySteps > 0
-          ? device->rayQueue->numActive
-          : 0;
       }
+      return haveAuxRays;
     }
-
 
   }
 }

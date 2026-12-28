@@ -43,6 +43,9 @@ namespace BARNEY_NS {
         ? makeMergedRay(lp.rays[rayID])
         : makeMergedRay(lp.rays[rayID],lp.hits[rayID]);
       
+      if (lp.initHits && lp.hitIDs && ray.writesAuxChannels)
+        lp.hitIDs[rayID] = HitIDs();
+      
       vec3f dir = ray.dir;
       if (dir.x == 0.f) dir.x = 1e-6f;
       if (dir.y == 0.f) dir.y = 1e-6f;

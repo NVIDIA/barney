@@ -23,17 +23,10 @@ namespace BARNEY_NS {
           /*! hits of the rays we traced (send; trace writes these
               directly), or that peers found for our rays (recv) */
           Hit *hitsOnly = 0;
-          /*! hit IDs (and ID-pass depth) of the rays we traced (send)
-              or that peers traced for our rays (recv); only used if
-              trace was asked to produce hit IDs. note that
-              send.hitIDs is also what the local trace writes into */
+          /*! hit IDs that go with these hits; only allocated once
+              trace first gets asked for those */
           HitIDs  *hitIDs   = 0;
         } send, recv;
-        Ray *savedOriginalRays;
-        Hit *savedOriginalHits;
-        HitIDs *savedOriginalHitIDs;
-        int  savedOriginalRayCount;
-        int currentSize = 0;
         struct {
           std::vector<int> rayCount;
           // std::vector<int> rayOffset;
@@ -46,6 +39,7 @@ namespace BARNEY_NS {
       std::vector<PLD> perLogical;
     
       MPIAll2all(MPIContext *context);
+      ~MPIAll2all() override;
       void traceRays(const std::vector<World *> &worlds, uint32_t rngSeed, bool needHitIDs) override;
 
       // ====================== helper fcts ======================
@@ -73,13 +67,12 @@ namespace BARNEY_NS {
       template<typename T>
       void exchangeHitData(T *PLD::Buffers::*buffer);
 
-      // step 5: merge all the received hits back with the rays that
-      // spawend them, and write them into local ray queue.
-      void mergeReceivedHitsWithOriginalRays(bool needHitIDs);
+      // step 5: reduce the hits we received to the closest ones, and
+      // tell shade where to find those (and the rays they belong to)
+      void reduceReceivedHits(bool needHitIDs);
 
-      // maintenance: make sure that our own queus are big enough for
-      // whatever ray queues barney local uses.
-      void ensureAllOurQueuesAreLargeEnough();
+      // make sure all buffers we need are allocated
+      void allocBuffers(bool needHitIDs);
       MPIContext *const context;
       // if set, we'll do all sends/recvs within a single mpi_all2all
       // call, instead of doing N indiviusal isends and N

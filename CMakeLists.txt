@@ -23,12 +23,24 @@ option(BARNEY_USE_SYSTEM_EMBREE "Use system embree for the CPU backend" OFF)
 # directly visible ('straight visibility') path can pass through with
 # proper blending (shade the surface *and* continue the ray behind it)
 # before falling back to stochastically accepting/rejecting hits. Each
-# step can add two more rays per pixel to the peak ray queue size; 0
-# disables this, and makes all transparency stochastic.
+# step means that we can have fewer paths in flight at any one time (see
+# BARNEY_MAX_RAY_QUEUE_SIZE); 0 disables this, and makes all transparency
+# stochastic.
 set(BARNEY_MAX_TRANSPARENCY_STEPS 2 CACHE STRING
   "Max number of blended transparent surfaces along directly visible paths (0 = all stochastic)")
 if (NOT BARNEY_MAX_TRANSPARENCY_STEPS MATCHES "^[0-9]+$")
   message(FATAL_ERROR "BARNEY_MAX_TRANSPARENCY_STEPS must be a non-negative integer")
+endif()
+
+# size of the ray queues, in rays; this is the total for all GPUs that
+# share the same island (ie, that together have one full copy of the
+# scene), each of which gets an equal share. New primary rays get added in
+# every wave, as far as that is possible without this ever overflowing:
+# smaller values need less memory (and smaller messages), but more waves.
+set(BARNEY_MAX_RAY_QUEUE_SIZE 1048576 CACHE STRING
+  "Max number of rays in flight, for all GPUs in an island combined")
+if (NOT BARNEY_MAX_RAY_QUEUE_SIZE MATCHES "^[1-9][0-9]*$")
+  message(FATAL_ERROR "BARNEY_MAX_RAY_QUEUE_SIZE must be a positive integer")
 endif()
 
 option(BARNEY_BUILD_BSDF_TESTS "Build numerical packed BSDF quality tests" OFF)

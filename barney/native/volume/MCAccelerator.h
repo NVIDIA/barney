@@ -594,21 +594,8 @@ namespace BARNEY_NS {
 
       // Write hit IDs for AOV channels
       const OptixGlobals &globals = OptixGlobals::get(ti);
-      if (globals.hitIDs) {
-        const int rayID
-          = ti.getLaunchIndex().x
-          + ti.getLaunchDims().x
-          * ti.getLaunchIndex().y;
-        if (tHit < globals.hitIDs[rayID].depth) {
-          globals.hitIDs[rayID].primID = primID;
-          globals.hitIDs[rayID].instID
-            = globals.world.instIDToUserInstID
-            ? globals.world.instIDToUserInstID[instID]
-            : instID;
-          globals.hitIDs[rayID].objID  = self.isoSurface.userID;
-          globals.hitIDs[rayID].depth  = tHit;
-        }
-      }
+      OptixGlobals::recordHitIDs(globals,ray,ti,
+                                 primID,instID,self.isoSurface.userID);
     }
   
     template<typename SFSampler>
@@ -738,21 +725,9 @@ namespace BARNEY_NS {
 
              // Write hit IDs for AOV channels on first non-transparent voxel
              const OptixGlobals &globals = OptixGlobals::get(ti);
-             if (globals.hitIDs) {
-               const int rayID
-                 = ti.getLaunchIndex().x
-                 + ti.getLaunchDims().x
-                 * ti.getLaunchIndex().y;
-               if (tRange.upper < globals.hitIDs[rayID].depth) {
-                 globals.hitIDs[rayID].primID = ti.getPrimitiveIndex();
-                 globals.hitIDs[rayID].instID
-                   = globals.world.instIDToUserInstID
-                   ? globals.world.instIDToUserInstID[ti.getInstanceID()]
-                   : ti.getInstanceID();
-                 globals.hitIDs[rayID].objID  = self.volume.userID;
-                 globals.hitIDs[rayID].depth  = tRange.upper;
-               }
-             }
+             OptixGlobals::recordHitIDs(globals,ray,ti,
+                                        ti.getPrimitiveIndex(),ti.getInstanceID(),
+                                        self.volume.userID);
 
              ti.reportIntersection(tRange.upper, 0);
              return false;

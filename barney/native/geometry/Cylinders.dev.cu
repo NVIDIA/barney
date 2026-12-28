@@ -254,22 +254,8 @@ namespace BARNEY_NS {
         const DeviceMaterial &material
           = world.materials[self.materialID];
         material.setHit(ray,hitData,world.samplers,ray.dbg());
-        if (globals.hitIDs) {
-          const int rayID
-            = ti.getLaunchIndex().x
-            + ti.getLaunchDims().x
-            * ti.getLaunchIndex().y;
-          /* keep closest (ID-pass) hit only, and record its depth */
-          if (hitData.t < globals.hitIDs[rayID].depth) {
-            globals.hitIDs[rayID].primID = primID;
-            globals.hitIDs[rayID].instID
-              = world.instIDToUserInstID
-              ? world.instIDToUserInstID[instID]
-              : instID;
-            globals.hitIDs[rayID].objID  = self.userID;
-            globals.hitIDs[rayID].depth  = hitData.t;
-          }
-        }
+        OptixGlobals::recordHitIDs(globals,ray,ti,
+                                   primID,instID,self.userID);
     
         ti.reportIntersection(t_hit, 0);
       }

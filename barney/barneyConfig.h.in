@@ -28,6 +28,9 @@
 // stochastically accepted/rejected) along directly visible paths
 #define BARNEY_MAX_TRANSPARENCY_STEPS @BARNEY_MAX_TRANSPARENCY_STEPS@
 
+// max number of rays in flight, for all GPUs in an island combined
+#define BARNEY_MAX_RAY_QUEUE_SIZE @BARNEY_MAX_RAY_QUEUE_SIZE@
+
 #define BARNEY_STRINGIFY(x) #x
 #define BARNEY_TOSTRING(x) BARNEY_STRINGIFY(x)
 

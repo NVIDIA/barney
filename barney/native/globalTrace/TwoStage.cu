@@ -51,23 +51,14 @@ namespace BARNEY_NS {
       std::cout << ss.str();
     }
   
+    /* defined in All2all.cu */
     __rtc_global
     void reduceHits(const rtc::ComputeInterface &ci,
-                    Hit *out,
-                    const Hit *in,
+                    Hit    *hits,
+                    HitIDs *hitIDs,
                     int nRays,
                     int numSets);
-
-    __rtc_global
-    void initHitIDs(const rtc::ComputeInterface &ci,
-                    HitIDs *hitIDs,
-                    int N);
-    __rtc_global
-    void reduceHitIDs(const rtc::ComputeInterface &ci,
-                      HitIDs *out,
-                      const HitIDs *in,
-                      int nRays,
-                      int numSets);
+    
     TwoStage::TwoStage(MPIContext *context)
       : GlobalTraceImpl(context),
         context(context),
@@ -150,32 +141,26 @@ namespace BARNEY_NS {
     }
 
 
-    void TwoStage::ensureAllOurQueuesAreLargeEnough()
+    TwoStage::~TwoStage()
     {
-      auto rtc = device->rtc;
-      size_t ourRequiredQueueSize
-        = device->rayQueue->size * numGlobal;
-      if (ourRequiredQueueSize > currentReservedSize) {
-        if (logQueues) {
-          std::cout << "resizing ray queues from " << currentReservedSize
-                    << " to " << ourRequiredQueueSize << std::endl;
-        }
-        for (int i=0;i<2;i++)
-          if (raysOnly[i]) rtc->freeMem(raysOnly[i]);
-        for (int i=0;i<2;i++)
-          if (hitsOnly[i]) rtc->freeMem(hitsOnly[i]);
-        for (int i=0;i<2;i++)
-          if (hitIDsOnly[i]) rtc->freeMem(hitIDsOnly[i]);
-      
-        size_t N = ourRequiredQueueSize+1024;
-        for (int i=0;i<2;i++)
-          raysOnly[i] = (Ray*)rtc->allocMem(N*sizeof(Ray));
-        for (int i=0;i<2;i++)
-          hitsOnly[i] = (Hit*)rtc->allocMem(N*sizeof(Hit));
-        for (int i=0;i<2;i++)
-          hitIDsOnly[i] = (HitIDs*)rtc->allocMem(N*sizeof(HitIDs));
-      
-        currentReservedSize = N;
+      SetActiveGPU forDuration(device);
+      for (int i=0;i<2;i++) {
+        freeArray(device,raysOnly[i]);
+        freeArray(device,hitsOnly[i]);
+        freeArray(device,hitIDsOnly[i]);
+      }
+    }
+
+    void TwoStage::allocBuffers(bool needHitIDs)
+    {
+      SetActiveGPU forDuration(device);
+      /* every device has the same queue size, so neither stage can ever
+         have more rays (or hits) than this */
+      const size_t N = size_t(device->rayQueue->size) * numGlobal;
+      for (int i=0;i<2;i++) {
+        if (!raysOnly[i]) allocArray(device,raysOnly[i],N);
+        if (!hitsOnly[i]) allocArray(device,hitsOnly[i],N);
+        if (needHitIDs && !hitIDsOnly[i]) allocArray(device,hitIDsOnly[i],N);
       }
     }
 
@@ -209,9 +194,9 @@ namespace BARNEY_NS {
     void TwoStage::sendAndReceiveRays_crossNodes()
     {
       ENTER();
-      /* our own rays get sent straight out of our ray queue */
+      /* our own rays get sent straight out of our emit queue */
       int myRayCount = device->rayQueue->numActive;
-      Ray *ourRays = device->rayQueue->traceAndShadeReadQueue.rays;
+      Ray *ourRays = device->rayQueue->emitRays;
 
       if (opt_mpi) {
         crossNodes.comm.allGather(crossNodes.rayCounts.data(),&myRayCount,1);
@@ -357,7 +342,7 @@ namespace BARNEY_NS {
                              uint32_t rngSeed,
                              bool needHitIDs) 
     {
-      ensureAllOurQueuesAreLargeEnough();
+      allocBuffers(needHitIDs);
       exchangeHowManyRaysEachDeviceHas();
       sendAndReceiveRays_crossNodes();
       sendAndReceiveRays_intraNode();
@@ -372,6 +357,29 @@ namespace BARNEY_NS {
       if (needHitIDs)
         exchangeHits_crossNodes(hitIDsOnly);
       reduceHits_crossNodes(needHitIDs);
+
+      /* the rays we traced also include our own ones, so shade can read
+         them from there; which leaves the emit queue available for
+         writing new rays. those are ordered by gpu first, then by
+         host */
+      size_t ourOffset = 0;
+      if (opt_mpi) {
+        for (int i=0;i<intraNode.comm.rank;i++)
+          ourOffset += intraNode.rayCounts[i];
+        for (int i=0;i<crossNodes.comm.rank;i++)
+          ourOffset += crossNodes.rayCounts[i];
+      } else {
+        for (int g=0;g<gpuIdx;g++)
+          for (int h=0;h<numHosts;h++)
+            ourOffset += global.rayCounts[rankOf(h,g)];
+        for (int h=0;h<hostIdx;h++)
+          ourOffset += global.rayCounts[rankOf(h,gpuIdx)];
+      }
+      device->rayQueue->traced = {
+        raysOnly[0]+ourOffset,
+        hitsOnly[0],
+        needHitIDs?hitIDsOnly[0]:nullptr
+      };
     }
 
 
@@ -382,46 +390,22 @@ namespace BARNEY_NS {
     
       SetActiveGPU forDuration(device);
       int numRaysWeHaveTotal = intraNode.sumRaysReceived;
-      {
-        ENTER();
-        if (needHitIDs)
-          __rtc_launch(device->rtc,
-                       initHitIDs,
-                       divRoundUp(numRaysWeHaveTotal,1024),1024,
-                       // args
-                       hitIDsOnly[0],
-                       numRaysWeHaveTotal);
-      
-        device->rtc->sync();
-        LEAVE(numRaysWeHaveTotal,"initHitIDs");
-      }
-    
-      auto savedOriginalRayCount = device->rayQueue->numActive;
-      auto savedOriginalRays = device->rayQueue->traceAndShadeReadQueue.rays;
-      auto savedOriginalHits = device->rayQueue->traceAndShadeReadQueue.hits;
-      auto savedOriginalHitIDs = device->rayQueue->traceAndShadeReadQueue.hitIDs;
+      ENTER();
+      if (logQueues) 
+        printf("localtrace r%i total rays %i\n",
+               myGID,numRaysWeHaveTotal);
+      device->rtc->sync();
       /* trace the received rays straight out of the receive buffer,
          and have trace write hits and hit IDs straight into the
          buffers that get sent back in the intra-node hit exchange */
-      device->rayQueue->traceAndShadeReadQueue.rays = raysOnly[0];
-      device->rayQueue->traceAndShadeReadQueue.hits = hitsOnly[0];
-      device->rayQueue->traceAndShadeReadQueue.hitIDs = hitIDsOnly[0];
-      device->rayQueue->numActive = numRaysWeHaveTotal;
-
-      {
-        ENTER()
-          if (logQueues) 
-            printf("localtrace r%i total rays %i\n",
-                   myGID,numRaysWeHaveTotal);
-        context->traceRaysLocally(worlds,rngSeed,needHitIDs,/*initHits*/true);
-        device->rtc->sync();
-        LEAVE(numRaysWeHaveTotal,"localTrace");
-      }
-
-      device->rayQueue->numActive = savedOriginalRayCount;
-      device->rayQueue->traceAndShadeReadQueue.rays = savedOriginalRays;
-      device->rayQueue->traceAndShadeReadQueue.hits = savedOriginalHits;
-      device->rayQueue->traceAndShadeReadQueue.hitIDs = savedOriginalHitIDs;
+      context->traceRaysLocally(worlds,
+                                {{raysOnly[0],
+                                  hitsOnly[0],
+                                  needHitIDs?hitIDsOnly[0]:nullptr,
+                                  numRaysWeHaveTotal}},
+                                rngSeed,/*initHits*/true);
+      device->rtc->sync();
+      LEAVE(numRaysWeHaveTotal,"localTrace");
     }
   
     template<typename T>
@@ -508,21 +492,13 @@ namespace BARNEY_NS {
                myGID,
                gpusPerHost,
                numUniqueRaysThisGPU);
-      __rtc_launch(device->rtc,
-                   reduceHits,
-                   divRoundUp(numUniqueRaysThisGPU,128),128,
-                   // args
-                   hitsOnly[1],
-                   (const Hit *)hitsOnly[1],
-                   numUniqueRaysThisGPU,
-                   gpusPerHost);
-      if (needHitIDs)
+      if (numUniqueRaysThisGPU > 0)
         __rtc_launch(device->rtc,
-                     reduceHitIDs,
+                     reduceHits,
                      divRoundUp(numUniqueRaysThisGPU,128),128,
                      // args
-                     hitIDsOnly[1],
-                     (const HitIDs *)hitIDsOnly[1],
+                     hitsOnly[1],
+                     needHitIDs?hitIDsOnly[1]:(HitIDs*)nullptr,
                      numUniqueRaysThisGPU,
                      gpusPerHost);
       device->rtc->sync();
@@ -611,21 +587,13 @@ namespace BARNEY_NS {
       if (logQueues) 
         printf("r%i cross-reducing %i sets of %i hits (q0)\n",
                myGID,numHosts,numUniqueRaysThisGPU);
-      __rtc_launch(device->rtc,
-                   reduceHits,
-                   divRoundUp(numUniqueRaysThisGPU,128),128,
-                   // args
-                   device->rayQueue->traceAndShadeReadQueue.hits,
-                   (const Hit *)hitsOnly[0],
-                   numUniqueRaysThisGPU,
-                   numHosts);
-      if (needHitIDs)
+      if (numUniqueRaysThisGPU > 0)
         __rtc_launch(device->rtc,
-                     reduceHitIDs,
+                     reduceHits,
                      divRoundUp(numUniqueRaysThisGPU,128),128,
                      // args
-                     device->rayQueue->traceAndShadeReadQueue.hitIDs,
-                     (const HitIDs *)hitIDsOnly[0],
+                     hitsOnly[0],
+                     needHitIDs?hitIDsOnly[0]:(HitIDs*)nullptr,
                      numUniqueRaysThisGPU,
                      numHosts);
       device->rtc->sync();

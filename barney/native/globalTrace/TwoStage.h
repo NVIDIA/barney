@@ -33,14 +33,11 @@ namespace BARNEY_NS {
           queue */
       Ray *raysOnly[2] = { 0, 0 };
       Hit *hitsOnly[2] = { 0, 0 };
-      /*! hit IDs (and ID-pass depth), exchanged and reduced exactly
-          like hitsOnly[], but only if trace was asked for hit
-          IDs. hitIDsOnly[0] is also what the local trace writes
-          into */
+      /*! hit IDs, exchanged and reduced exactly like hitsOnly[]; only
+          allocated once trace first gets asked for those */
       HitIDs  *hitIDsOnly[2] = { 0, 0 };
-      int currentReservedSize = 0;
       WorkerTopo *topo;
-      const Device *device;
+      Device *device;
       MPIContext *const context;
       struct {
         std::vector<int> rayCounts;
@@ -50,9 +47,11 @@ namespace BARNEY_NS {
       const bool opt_mpi;
 
       TwoStage(MPIContext *context);
+      ~TwoStage() override;
       void traceRays(const std::vector<World *> &worlds, uint32_t rngSeed, bool needHitIDs) override;
     
-      void ensureAllOurQueuesAreLargeEnough();
+      /*! make sure all buffers we need are allocated */
+      void allocBuffers(bool needHitIDs);
       void exchangeHowManyRaysEachDeviceHas();    
       void sendAndReceiveRays_crossNodes();
       void sendAndReceiveRays_intraNode();

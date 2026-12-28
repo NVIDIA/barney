@@ -48,12 +48,25 @@ namespace BARNEY_NS {
     
     bool FrameBuffer::needHitIDs() const
     {
-      return channels & (BN_FB_PRIMID|BN_FB_INSTID|BN_FB_OBJID|BN_FB_MOTION);
+      return channels & (BN_FB_PRIMID|BN_FB_INSTID|BN_FB_OBJID);
     }
 
-    bool FrameBuffer::needDepth() const
+    bool FrameBuffer::needMotion() const
     {
-      return channels & BN_FB_DEPTH;
+      return channels & BN_FB_MOTION;
+    }
+
+    void FrameBuffer::clearAccumTiles()
+    {
+      for (auto device : context->devices) {
+        TiledFB *tiledFB = getFor(device);
+        if (!tiledFB->accumTiles) continue;
+        SetActiveGPU forDuration(device);
+        device->rtc->memsetAsync(tiledFB->accumTiles,0,
+                                 tiledFB->numActiveTilesThisGPU
+                                 *sizeof(AccumTile));
+        device->rtc->sync();
+      }
     }
 
     bool FrameBuffer::set1i(const std::string &member, const int &value)

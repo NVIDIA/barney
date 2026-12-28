@@ -45,8 +45,6 @@ namespace BARNEY_NS {
       std::string toString() const override
       { return "LocalFB{}"; }
 
-      int numRaysActiveGlobally() override;
-
       /*! max of given value across all (worker) ranks */
       int maxAcrossAllRanks(int value) override;
     

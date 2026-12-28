@@ -39,6 +39,13 @@ namespace BARNEY_NS {
           through (by blending, not by rejected hits) before it got
           here. those do not count towards max path depth */
       int      numTransparencySteps = 0;
+      /*! number of ray segments this path had before this one; primary
+          rays are generation 0. Waves can contain rays of different
+          generations, so this has to be tracked per path */
+      int      generation = 0;
+      /*! whether this path belongs to the first sample since the last
+          accumulation reset; only those write the alpha channel */
+      bool     isFirstSample = false;
     };
 
     /*! what the all2all and two-stage modes send to the other ranks
@@ -56,6 +63,7 @@ namespace BARNEY_NS {
         uint32_t isStraight : 1;
         uint32_t canReportTransparency : 1;
         uint32_t isTransparencyRay : 1;
+        uint32_t writesAuxChannels : 1;
       };
       /*! volumes and other stochastic geometry draw their random
           numbers from it; without it, the rays traced for other ranks
@@ -142,10 +150,13 @@ namespace BARNEY_NS {
         /*! semi-transparent surfaces should report their hits, with
             opacity, rather than stochastically accept/reject them. Only
             ever set on straight rays, and only for the first
-            maxTransparencySteps generations */
+            maxTransparencySteps generations of a path */
         uint16_t canReportTransparency : 1;
         /*! this ray started right behind a transparent surface */
         uint16_t isTransparencyRay : 1;
+        /*! this is the primary ray of a pixel's first sample, whose hit
+            gets written into the depth, normal, ID, etc channels */
+        uint16_t writesAuxChannels : 1;
       };
       /*! opacity of the current hit; always 1 unless the ray
           has canReportTransparency set */
@@ -235,6 +246,7 @@ namespace BARNEY_NS {
       ray.isStraight            = 0;
       ray.canReportTransparency = 0;
       ray.isTransparencyRay     = 0;
+      ray.writesAuxChannels     = 0;
       // iw: issue #66: initialize the dbg and crosshair flags; they
       // can still be overwritten but shouldn't be left uninitialized.
       ray._dbg        = 0;
@@ -278,6 +290,7 @@ namespace BARNEY_NS {
       ray.isStraight            = mr.isStraight;
       ray.canReportTransparency = mr.canReportTransparency;
       ray.isTransparencyRay     = mr.isTransparencyRay;
+      ray.writesAuxChannels     = mr.writesAuxChannels;
       ray.rngSeed     = mr.rngSeed;
       return ray;
     }
@@ -312,6 +325,7 @@ namespace BARNEY_NS {
       mr.isStraight            = ray.isStraight;
       mr.canReportTransparency = ray.canReportTransparency;
       mr.isTransparencyRay     = ray.isTransparencyRay;
+      mr.writesAuxChannels     = ray.writesAuxChannels;
       mr.hitOpacity  = 1.f;
       mr.clearHit(ray.tMax);
       return mr;

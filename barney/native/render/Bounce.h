@@ -162,15 +162,15 @@ inline __rtc_device void makeTransparencyRay(MergedRay &transparencyRay,
     const MergedRay &ray,
     const PathState &state,
     /*! tMax that 'ray' had before it got traced */
-    float incomingTMax,
-    int generation)
+    float incomingTMax)
 {
   transparencyRay = ray;
   transparencyRay.isTransparencyRay = 1;
+  transparencyRay.writesAuxChannels = 0;
   // straight rays never do anything but pass through surfaces, so
   // generation is also the number of surfaces already passed through
   transparencyRay.canReportTransparency
-      = (generation + 1) < maxTransparencySteps;
+      = (state.generation + 1) < maxTransparencySteps;
 
   vec3f N = ray.getGeometricNormal();
   if (dot(N, ray.dir) > 0.f)
@@ -308,6 +308,7 @@ inline __rtc_device void bounce(const World::DD &world,
   ray.isStraight            = 0;
   ray.canReportTransparency = 0;
   ray.isTransparencyRay     = 0;
+  ray.writesAuxChannels     = 0;
   ray.tMax = BARNEY_INF;
   ray.dir = normalize(s.dir);
   ray.org = interaction.P

@@ -130,20 +130,6 @@ namespace BARNEY_NS {
      int Context::mySize()
      { return 1; }
 
-    /*! returns how many rays are active in all ray queues, across all
-      devices and, where applicable, across all ranks. We use this to
-      decide whether we can terminate a frame, or need more bounces - we
-      may actually need to enter another bounce even if *we* do not have
-      any rays */
-    int Context::numRaysActiveLocally()
-    {
-      int numActive = 0;
-      for (auto device : devices)
-        numActive += device->rayQueue->numActiveRays();
-      return numActive;
-    }
-  
-  
     void Context::finalizeTiles(FrameBuffer *fb)
     {
       fb->finalizeTiles();
@@ -163,41 +149,62 @@ namespace BARNEY_NS {
 
       activeCutPlane = renderers[0]->cutPlane;
 
-      // iw - todo: add wave-front-merging here.
-      int ppp = renderers[0]->pathsPerPixel;
-      for (int p=0;p<ppp;p++) {
+      allocRayQueues();
 
-        if (FromEnv::logQueues) 
-          std::cout << "#################### RENDER ######################" << std::endl;
-        if (FromEnv::logQueues) 
-          std::cout << "==================== new pixel wave ======================" << std::endl;
-        generateRays(camera,renderers,fb);
-        for (int generation=0;true;generation++) {
-          if (FromEnv::logQueues) 
-            std::cout << "-------------------- new generation " << generation << " ----------------------" << std::endl;
+      /* shading only ever adds to the accum buffer */
+      if (fb->accumID == 0)
+        fb->clearAccumTiles();
 
-          /* the hitIDs buffer carries both the IDs and the
-             (non-stochastic) depth value, so trace has to fill it if
-             either of those channels is requested */
-          bool needHitIDBuffer
-            = (fb->needHitIDs() || fb->needDepth()) && (generation==0);
-          uint32_t rngSeed = fb->accumID*16+generation;
-          traceRaysGlobally(worlds,rngSeed,needHitIDBuffer);
-
-          ensureRayQueuesLargeEnoughForShading(generation);
-          shadeRaysLocally(renderers, worlds, camera, fb, generation, rngSeed);
-
-          const int numActiveGlobally = numRaysActiveGlobally();
-          if (FromEnv::logQueues)
-            printf("#generation %i num active %s after bounce\n",
-                   generation,prettyNumber(numActiveGlobally).c_str());
-          if (numActiveGlobally > 0)
-            continue;
-    
-          break;
-        }
-        ++ fb->accumID;
+      /* whether any rays that write aux channels need to know what they
+         hit. for motion vectors that's only required for looking up how
+         the instance moved, so not if none does */
+      bool instancesAreMoving = false;
+      for (auto world : worlds)
+        if (world && world->getDD().motionDeltas)
+          instancesAreMoving = true;
+      const bool auxNeedsHitIDs
+        = fb->needHitIDs()
+        || (fb->needMotion()
+            && camera->getDD().haveMotionMatrices
+            && instancesAreMoving);
+      
+      std::vector<size_t> numGenerated(devices.size());
+      for (auto device : devices) {
+        device->rayQueue->numActive  = 0;
+        device->rayQueue->sumWeights = 0;
       }
+      
+      for (int waveID=0;true;waveID++) {
+        if (FromEnv::logQueues) 
+          std::cout << "-------------------- new wave " << waveID
+                    << " ----------------------" << std::endl;
+        const bool haveAuxRays
+          = generateRays(camera,renderers,fb,numGenerated);
+
+        // ------------------------------------------------------------------
+        // have all ranks agree on whether anybody still has any rays,
+        // and whether anybody needs hit IDs for those. there's always
+        // enough space for at least one primary ray once a queue is
+        // empty, so if there are no active rays there are also none
+        // that still need to be generated.
+        // ------------------------------------------------------------------
+        enum { ALL_DONE=0, HAVE_RAYS, HAVE_RAYS_THAT_NEED_HIT_IDS };
+        int status = ALL_DONE;
+        for (auto device : devices)
+          if (device->rayQueue->numActive > 0)
+            status = HAVE_RAYS;
+        if (haveAuxRays && auxNeedsHitIDs)
+          status = HAVE_RAYS_THAT_NEED_HIT_IDS;
+        status = maxAcrossAllRanks(status);
+        if (status == ALL_DONE)
+          break;
+
+        const uint32_t rngSeed = fb->accumID*16+waveID;
+        traceRaysGlobally(worlds,rngSeed,
+                          status == HAVE_RAYS_THAT_NEED_HIT_IDS);
+        shadeRaysLocally(renderers,worlds,camera,fb);
+      }
+      fb->accumID += renderers[0]->pathsPerPixel;
     }
 
     
@@ -224,28 +231,20 @@ namespace BARNEY_NS {
       return std::make_shared<Renderer>(devices[slot]);
     }
 
-    void Context::ensureRayQueuesLargeEnoughFor(FrameBuffer *fb)
+    void Context::allocRayQueues()
     {
-      // if (!isActiveWorker)
-      //   return;
-
-      auto dev0 = devices[0];
-      auto devFB = fb->getFor(dev0);
-      int numTilesInFrame        = devFB->numTiles.x*devFB->numTiles.y;
-      int numGPUsThatRenderTiles = topo->numWorkerDevices;
-      int maxTilesOnAnyGPU       = divRoundUp(numTilesInFrame,
-                                              numGPUsThatRenderTiles);
-      int upperBoundOnNumRays
-        = maxTilesOnAnyGPU
-        * /* max two rays per pixel; this can grow if there are
-             transparent surfaces, see
-             ensureRayQueuesLargeEnoughForShading() */2
-        * BARNEY_NS::native::pixelsPerTile;
-      for (auto device : devices) {
-        assert(device->rayQueue);
-        device->rayQueue->resize(upperBoundOnNumRays);
-      }
-    
+      const int queueSize = BARNEY_MAX_RAY_QUEUE_SIZE / topo->islandSize();
+      const int weightOfPrimaryRay
+        = RayQueue::weightOfStraightRay(maxTransparencySteps);
+      if (queueSize < weightOfPrimaryRay)
+        throw std::runtime_error
+          ("BARNEY_MAX_RAY_QUEUE_SIZE ("
+           +std::to_string(BARNEY_MAX_RAY_QUEUE_SIZE)
+           +") is too small for "+std::to_string(topo->islandSize())
+           +" devices per island; need at least "
+           +std::to_string(weightOfPrimaryRay)+" per device");
+      for (auto device : devices)
+        device->rayQueue->alloc(queueSize);
     }
 
     // int Context::contextSize() const
