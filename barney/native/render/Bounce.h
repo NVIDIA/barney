@@ -154,6 +154,47 @@ inline __rtc_device vec3f radianceFromEnv(
   return env.scale * vec3f(c.x, c.y, c.z);
 }
 
+/*! for a straight-visibility ray that found a semi-transparent hit,
+    create the ray that continues behind that surface. Has to be called
+    _before_ bounce(), which overwrites the incoming ray and state. */
+inline __rtc_device void makeTransparencyRay(MergedRay &transparencyRay,
+    PathState &transparencyState,
+    const MergedRay &ray,
+    const PathState &state,
+    /*! tMax that 'ray' had before it got traced */
+    float incomingTMax,
+    int generation)
+{
+  transparencyRay = ray;
+  transparencyRay.isTransparencyRay = 1;
+  // straight rays never do anything but pass through surfaces, so
+  // generation is also the number of surfaces already passed through
+  transparencyRay.canReportTransparency
+      = (generation + 1) < maxTransparencySteps;
+
+  vec3f N = ray.getGeometricNormal();
+  if (dot(N, ray.dir) > 0.f)
+    N = -N;
+  if (N == vec3f(0.f))
+    N = -normalize(ray.dir);
+  // Some geometries (capsules) shift their hit point off the surface by up
+  // to 1e-5 (relative); have to undo that first to really get behind it.
+  const float maxShift = 2e-5f * max(1.f, reduce_max(abs(ray.P)));
+  const float shift = clamp(
+      dot(ray.P - (ray.org + ray.tMax * ray.dir), N), 0.f, maxShift);
+  transparencyRay.org = ray.P - (safe_eps(1e-4f, ray.P) + shift) * N;
+  transparencyRay.clearHit(incomingTMax >= 1e29f
+      ? incomingTMax
+      : max(incomingTMax - ray.tMax, 0.f));
+  // must not use the same random numbers as the bounce and shadow rays
+  transparencyRay.rngSeed.next(
+      std::bit_cast<uint32_t>(ray.tMax) ^ 0x5bd1e995u);
+
+  transparencyState = state;
+  transparencyState.throughput = state.throughput * (1.f - ray.hitOpacity);
+  transparencyState.numTransparencySteps = state.numTransparencySteps + 1;
+}
+
 inline __rtc_device void bounce(const World::DD &world,
     const Renderer::DD &renderer,
     vec3f &fragment,
@@ -173,11 +214,12 @@ inline __rtc_device void bounce(const World::DD &world,
     return;
   }
   if (missed) {
-    // Only primary rays ever see the background, and an explicitly
-    // specified one takes precedence over the env map.
+    // Only directly visible paths (ie, primary rays, and what continues
+    // straight behind transparent surfaces) ever see the background, and an
+    // explicitly specified one takes precedence over the env map.
     fragment
-      = (generation == 0)
-      ? (world.envMapLight.texture && world.envMapLight.visible
+      = ray.isStraight
+      ? state.throughput * (world.envMapLight.texture && world.envMapLight.visible
          && !renderer.bgSpecified
          ? radianceFromEnv(world, renderer, ray)
          : state.miss.color)
@@ -202,7 +244,8 @@ inline __rtc_device void bounce(const World::DD &world,
   interaction.insideMedium = ray.isInMedium;
   const float epsilon = safe_eps(1e-4f, interaction.P);
   Random random(ray.rngSeed, std::bit_cast<uint32_t>(ray.tMax));
-  bool canContinue = generation < MAX_PATH_DEPTH;
+  bool canContinue
+      = generation - state.numTransparencySteps < MAX_PATH_DEPTH;
   const bool isDiffuseBudgetSpent =
       state.numDiffuseBounces >= MAX_DIFFUSE_BOUNCES;
   // Degenerate surfaces also lack a normal, so only the BSDF type identifies
@@ -262,6 +305,9 @@ inline __rtc_device void bounce(const World::DD &world,
     state.numDiffuseBounces = state.numDiffuseBounces + 1;
   }
   ray.clearHit();
+  ray.isStraight            = 0;
+  ray.canReportTransparency = 0;
+  ray.isTransparencyRay     = 0;
   ray.tMax = BARNEY_INF;
   ray.dir = normalize(s.dir);
   ray.org = interaction.P

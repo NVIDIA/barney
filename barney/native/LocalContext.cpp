@@ -79,6 +79,11 @@ namespace BARNEY_NS {
       return numRaysActiveLocally();
     }
 
+    int LocalContext::maxAcrossAllRanks(int value)
+    {
+      return value;
+    }
+
     void LocalContext::render(const std::vector<Renderer *> &renderers,
                               const std::vector<World *> &worlds,
                               Camera      *camera,

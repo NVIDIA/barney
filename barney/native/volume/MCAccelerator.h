@@ -577,6 +577,12 @@ namespace BARNEY_NS {
       
       const float coverage
         = material.coverage(hitData,world.samplers,dbg);
+      if (coverage < minOpacity)
+        return;
+      /* note isosurfaces never report transparency, even for rays that
+         could handle it: tHit is slightly _before_ the actual surface,
+         so a ray that continues from there would find (and blend) the
+         same surface again. */
       if (coverage < 1.f) {
         if (rng() > coverage) {
           return;

@@ -150,6 +150,14 @@ namespace BARNEY_NS {
         const vec3f old_org  = ti.getObjectRayOrigin();
         // const vec3f dir  = optixGetObjectRayDirection();
         const vec3f dir  = ti.getObjectRayDirection();
+        /* a sphere is a _single_ transparent layer: if its front gets
+           rejected we never look at its back side, either. So a ray that
+           continues behind a transparent surface must not find the back
+           side of any sphere it already went into, or that sphere would
+           get blended twice */
+        if (ray.isTransparencyRay
+            && dot(old_org-center,old_org-center) < radius*radius)
+          return;
         vec3f org = old_org;
         float t_move = max(0.f,length(center - old_org)-3.f*radius);
         org = org + t_move * dir;
@@ -249,7 +257,9 @@ namespace BARNEY_NS {
 
         const float coverage
           = material.coverage(hitData,world.samplers,dbg);
-        if (coverage < 1.f) {
+        if (coverage < minOpacity)
+          return;
+        if (coverage < 1.f && !ray.canReportTransparency) {
           vec2ui r = pcg(vec2ui(instID,primID));
           ray.rngSeed.seed(r.x,r.y);
           // ray.rngSeed.next(r.x);
@@ -274,7 +284,8 @@ namespace BARNEY_NS {
         }
 
           
-        material.setHit(ray,hitData,world.samplers,dbg);
+        material.setHit(ray,hitData,world.samplers,dbg,
+                        ray.canReportTransparency ? coverage : 1.f);
           
 
           

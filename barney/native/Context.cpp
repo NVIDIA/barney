@@ -184,6 +184,7 @@ namespace BARNEY_NS {
           uint32_t rngSeed = fb->accumID*16+generation;
           traceRaysGlobally(worlds,rngSeed,needHitIDBuffer);
 
+          ensureRayQueuesLargeEnoughForShading(generation);
           shadeRaysLocally(renderers, worlds, camera, fb, generation, rngSeed);
 
           const int numActiveGlobally = numRaysActiveGlobally();
@@ -236,7 +237,9 @@ namespace BARNEY_NS {
                                               numGPUsThatRenderTiles);
       int upperBoundOnNumRays
         = maxTilesOnAnyGPU
-        * /* max two rays per pixel*/2
+        * /* max two rays per pixel; this can grow if there are
+             transparent surfaces, see
+             ensureRayQueuesLargeEnoughForShading() */2
         * BARNEY_NS::native::pixelsPerTile;
       for (auto device : devices) {
         assert(device->rayQueue);

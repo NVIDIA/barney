@@ -176,7 +176,11 @@ namespace BARNEY_NS {
       
         const float coverage
           = material.coverage(hitData,world.samplers,dbg);
-        if (coverage < 1.f) {
+        if (coverage < minOpacity) {
+          ti.ignoreIntersection();
+          return;
+        }
+        if (coverage < 1.f && !ray.canReportTransparency) {
           ray.rngSeed.next(std::bit_cast<uint32_t>(osP.x));
           ray.rngSeed.next(std::bit_cast<uint32_t>(osP.y));
           ray.rngSeed.next(std::bit_cast<uint32_t>(osP.z));
@@ -186,7 +190,8 @@ namespace BARNEY_NS {
             return;
           }
         }
-        material.setHit(ray,hitData,world.samplers,dbg);
+        material.setHit(ray,hitData,world.samplers,dbg,
+                        ray.canReportTransparency ? coverage : 1.f);
       }
 #endif
     };

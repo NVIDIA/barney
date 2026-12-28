@@ -13,7 +13,7 @@ namespace BARNEY_NS {
       : device(device)
     {
       auto rtc = device->rtc;
-      h_numActive = (int*)rtc->allocHost(sizeof(int));
+      h_counters = (QueueCounters*)rtc->allocHost(sizeof(QueueCounters));
 
       // resize(rayQueueSize);
     }
@@ -23,8 +23,8 @@ namespace BARNEY_NS {
       auto rtc = device->rtc;
       traceAndShadeReadQueue.free(rtc);
       receiveAndShadeWriteQueue.free(rtc);
-      if (_d_nextWritePos) rtc->freeMem(_d_nextWritePos);
-      rtc->freeHost(h_numActive);
+      if (d_counters) rtc->freeMem(d_counters);
+      rtc->freeHost(h_counters);
     }
 
     void SingleQueue::alloc(rtc::Device *rtc, int size)
@@ -66,22 +66,23 @@ namespace BARNEY_NS {
         = receiveAndShadeWriteQueue.rays;
       dd.nextGen.states
         = receiveAndShadeWriteQueue.states;
-      dd.nextGen.pNumActive
-        = _d_nextWritePos;
+      dd.nextGen.counters
+        = d_counters;
       
       return dd;
     }
 
-    int RayQueue::readNumActive()
+    void RayQueue::readCounters()
     {
       SetActiveGPU forDuration(device);
       auto rtc = device->rtc;
-      rtc->copyAsync(h_numActive,_d_nextWritePos,sizeof(int));
+      rtc->copyAsync(h_counters,d_counters,sizeof(QueueCounters));
       rtc->sync();
-      numActive = *h_numActive;
+      numActive                = h_counters->numActive;
+      numCanReportTransparency = h_counters->numCanReportTransparency;
+      numShadow                = h_counters->numShadow;
       if (FromEnv::logQueues)
         printf("#bn: ## ray queue read numactive %i\n",numActive);
-      return *h_numActive;
     }
     
     /*! how many rays are active in the *READ* queue */
@@ -94,7 +95,7 @@ namespace BARNEY_NS {
     {
       SetActiveGPU forDuration(device);
       auto rtc = device->rtc;
-      rtc->memsetAsync(_d_nextWritePos,0,sizeof(int));
+      rtc->memsetAsync(d_counters,0,sizeof(QueueCounters));
       rtc->sync();
     }
     
@@ -143,8 +144,8 @@ namespace BARNEY_NS {
       // if (receiveAndShadeWriteQueue)
       //   rtc->freeMem(receiveAndShadeWriteQueue);
 
-      if (!_d_nextWritePos) 
-        _d_nextWritePos = (int*)rtc->allocMem(sizeof(int)); 
+      if (!d_counters) 
+        d_counters = (QueueCounters*)rtc->allocMem(sizeof(QueueCounters)); 
 
       traceAndShadeReadQueue.alloc(rtc,newSize);
       receiveAndShadeWriteQueue.alloc(rtc,newSize);
@@ -152,6 +153,44 @@ namespace BARNEY_NS {
       size = newSize;
 
       resetWriteQueue();
+    }
+
+    /*! re-allocate given array with new size, and copy over the first
+        'numToKeep' elements */
+    template<typename T>
+    static void growArray(rtc::Device *rtc, T *&array,
+                          int numToKeep, int newSize)
+    {
+      T *newArray = (T*)rtc->allocMem(newSize*sizeof(T));
+      if (numToKeep > 0) {
+        rtc->copyAsync(newArray,array,numToKeep*sizeof(T));
+        rtc->sync();
+      }
+      rtc->freeMem(array);
+      array = newArray;
+    }
+    
+    void RayQueue::growAndKeepActiveRays(int newSize)
+    {
+      if (newSize <= size) return;
+
+      SetActiveGPU forDuration(device);
+      auto rtc = device->rtc;
+      rtc->sync();
+      if (FromEnv::logQueues)
+        printf("#bn(%i): ## growing ray queue from %i to %i\n",
+               device->globalRank(),size,newSize);
+      
+      /* nothing of value in the write queue; free it first to keep peak
+         memory usage down */
+      receiveAndShadeWriteQueue.free(rtc);
+      growArray(rtc,traceAndShadeReadQueue.rays,  numActive,newSize);
+      growArray(rtc,traceAndShadeReadQueue.hits,  numActive,newSize);
+      growArray(rtc,traceAndShadeReadQueue.states,numActive,newSize);
+      growArray(rtc,traceAndShadeReadQueue.hitIDs,numActive,newSize);
+      receiveAndShadeWriteQueue.alloc(rtc,newSize);
+      
+      size = newSize;
     }
     
   }

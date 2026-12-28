@@ -48,6 +48,9 @@ namespace BARNEY_NS {
         devices and, where applicable, across all ranks */
       int numRaysActiveGlobally() override;
 
+      /*! max of given value across all (worker) ranks */
+      int maxAcrossAllRanks(int value) override;
+
       int myRank() override { return world.rank; }
       int mySize() override { return world.size; }
     

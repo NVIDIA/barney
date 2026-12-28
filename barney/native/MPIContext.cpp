@@ -184,6 +184,11 @@ namespace BARNEY_NS {
       return workers.allReduceAdd(numRaysActiveLocally());
     }
 
+    int MPIContext::maxAcrossAllRanks(int value)
+    {
+      return workers.allReduceMax(value);
+    }
+
   
     void MPIContext::render(const std::vector<Renderer *> &renderers,
                             const std::vector<World *> &worlds,

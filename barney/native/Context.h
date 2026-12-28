@@ -205,6 +205,15 @@ namespace BARNEY_NS {
 
       void ensureRayQueuesLargeEnoughFor(FrameBuffer *fb);
 
+      /*! to be called between trace and shade: makes sure the ray queues
+          have enough space for all rays that shading may generate,
+          including those that continue behind transparent surfaces.
+          With MPI this is a collective operation. */
+      void ensureRayQueuesLargeEnoughForShading(int generation);
+
+      /*! max of given value across all (worker) ranks */
+      virtual int maxAcrossAllRanks(int value) = 0;
+
       /*! helper function to print a warning when app tries to create an
         object of certain kind and type that barney does not
         support */

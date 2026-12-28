@@ -46,6 +46,9 @@ namespace BARNEY_NS {
       { return "LocalFB{}"; }
 
       int numRaysActiveGlobally() override;
+
+      /*! max of given value across all (worker) ranks */
+      int maxAcrossAllRanks(int value) override;
     
       void render(const std::vector<Renderer *> &renderers,
                   const std::vector<World *> &worlds,

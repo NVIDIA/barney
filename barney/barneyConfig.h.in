@@ -24,6 +24,10 @@
 #cmakedefine01 BARNEY_USE_MULTI_SCATTERING
 #cmakedefine01 BARNEY_HAVE_NANOVDB
 
+// max number of transparent surfaces that get blended (rather than
+// stochastically accepted/rejected) along directly visible paths
+#define BARNEY_MAX_TRANSPARENCY_STEPS @BARNEY_MAX_TRANSPARENCY_STEPS@
+
 #define BARNEY_STRINGIFY(x) #x
 #define BARNEY_TOSTRING(x) BARNEY_STRINGIFY(x)
 

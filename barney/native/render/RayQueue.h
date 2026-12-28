@@ -30,6 +30,19 @@ namespace BARNEY_NS {
       PathState *states = nullptr;
     };
   
+    /*! device-side (atomically incremented) counters for the rays
+        written into a queue */
+    struct QueueCounters {
+      /*! number of rays written, of any kind; ie, next write position */
+      int numActive;
+      /*! how many of those have MergedRay::canReportTransparency set */
+      int numCanReportTransparency;
+      /*! how many of those are shadow rays */
+      int numShadow;
+      /*! used by computeExactShadeOutputBound() */
+      int shadeOutputBound;
+    };
+    
     struct RayQueue {
       
       /*! device data for a given ray queue, tracking both current ray
@@ -67,9 +80,9 @@ namespace BARNEY_NS {
           /*! only rays; ray gen and shade never write hits */
           Ray       *rays;
           PathState *states;
-          /*! pointer to atomically writable int that tracks number of
-              rays written into this queue */
-          int       *pNumActive;
+          /*! atomically writable counters that track what got written
+              into this queue */
+          QueueCounters *counters;
         } nextGen;
       };
       
@@ -78,11 +91,27 @@ namespace BARNEY_NS {
 
       DD getDD() const;
       
-      int readNumActive();
+      /*! read back the device-side counters, and set numActive etc
+          accordingly */
+      void readCounters();
+
+      /*! upper bound for how many rays shading the current rays can
+          generate, using only the ray counts we already have: shadow
+          rays never spawn anything, other rays can spawn a bounce and a
+          shadow ray, and those that can report transparency also a
+          transparency ray */
+      int cheapShadeOutputBound() const
+      {
+        return 2*(numActive-numShadow) + numCanReportTransparency;
+      }
+      /*! same, but looks at the actual hits, which for most frames is a
+          lot less; can only be called between trace and shade */
+      int computeExactShadeOutputBound();
+
       /*! how many rays are active in the *READ* queue */
       int numActiveRays() const;
     
-      int *h_numActive = 0;
+      QueueCounters *h_counters = 0;
 
       /*! the read queue, where local kernels operating on rays (trace
         and shade) can read rays from. this is actually a misnomer
@@ -95,12 +124,16 @@ namespace BARNEY_NS {
         (ie, ray gen and shading) will write their rays into */
       SingleQueue receiveAndShadeWriteQueue;
 
-      /*! current write position in the write queue (during shading and
-        ray generation) */
-      int *_d_nextWritePos  = 0;
+      /*! counters (including current write position) for the write
+        queue (during shading and ray generation) */
+      QueueCounters *d_counters = 0;
     
       /*! how many rays are active in the *READ* queue */
       int  numActive = 0;
+      /*! how many of the active rays can report transparency */
+      int  numCanReportTransparency = 0;
+      /*! how many of the active rays are shadow rays */
+      int  numShadow = 0;
       int  size      = 0;
 
       Device *device = 0;
@@ -118,7 +151,12 @@ namespace BARNEY_NS {
       void swapAfterGeneration();
       void swapAfterCycle(int cycleID, int numCycles);
 
+      /*! make sure queues are at least this large; discards all rays */
       void resize(int newSize);
+
+      /*! make sure queues are at least this large, but keep all rays,
+          hits, etc in the *READ* queue. */
+      void growAndKeepActiveRays(int newSize);
     };
 
   }

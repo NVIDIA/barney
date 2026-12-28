@@ -35,6 +35,33 @@ https://registry.khronos.org/ANARI/specs/1.0/ANARI-1.0.html).
   box, too. Apps can check for this through the
   `ANARI_VISRTX_SPATIAL_FIELD_REGION_OF_INTEREST` extension.
 
+## Transparency (`matte` and `physicallyBased` materials)
+
+How a surface's `opacity` (and color alpha) gets used depends on
+`alphaMode`:
+
+- `opaque`: opacity gets ignored.
+
+- `mask`: hits with an opacity below `alphaCutoff` get rejected, all
+  others are fully opaque. This is never stochastic.
+
+- `blend`: along directly visible paths (primary rays, and what
+  continues straight behind transparent surfaces) the surface gets
+  shaded weighted by its opacity, and a second ray continues behind it
+  with the remaining weight. This is done for the first
+  `BARNEY_MAX_TRANSPARENCY_STEPS` transparent surfaces along a path;
+  that is a cmake option, and defaults to 2. After that, and for all
+  shadow and bounce rays, hits get stochastically accepted or rejected
+  with a probability of `opacity`. Setting that option to 0 makes all
+  `blend` transparency stochastic.
+
+Each such step can require up to two more rays per pixel, so ray queues
+can grow to `BARNEY_MAX_TRANSPARENCY_STEPS + 1` times their regular
+size. This only happens if a frame actually needs it.
+
+Exceptions: `isosurface` geometries with `blend` are always stochastic;
+`cone` and `cylinder` geometries currently ignore opacity altogether.
+
 ## Lights (`bnLightCreate(<subtype>)`)
 
 ### Environment Map/HDRI Light (`hdri`)

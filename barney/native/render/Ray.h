@@ -14,6 +14,16 @@ namespace BARNEY_NS {
 
 #define NEW_RNG 1
 
+    /*! how many semi-transparent surfaces a 'straight visibility' path
+        can pass through with proper blending; after that (and for all
+        other rays) transparency is handled by stochastically accepting
+        or rejecting hits. 0 means all transparency is stochastic. */
+    constexpr int maxTransparencySteps = BARNEY_MAX_TRANSPARENCY_STEPS;
+
+    /*! surfaces with less opacity than this count as fully
+        transparent, and never report any hits */
+    constexpr float minOpacity = 1e-3f;
+
     struct PathState {
       // HDR lighting and path weights must not be limited to half range.
       vec3f    throughput;
@@ -25,6 +35,10 @@ namespace BARNEY_NS {
       } miss;
       int      numDiffuseBounces;
       int      numVolumeBounces;
+      /*! how many semi-transparent surfaces this path went straight
+          through (by blending, not by rejected hits) before it got
+          here. those do not count towards max path depth */
+      int      numTransparencySteps = 0;
     };
 
     /*! what the all2all and two-stage modes send to the other ranks
@@ -38,6 +52,10 @@ namespace BARNEY_NS {
         uint32_t isShadowRay: 1;
         uint32_t dbg        : 1;
         uint32_t crosshair  : 1;
+        /*! see MergedRay */
+        uint32_t isStraight : 1;
+        uint32_t canReportTransparency : 1;
+        uint32_t isTransparencyRay : 1;
       };
       /*! volumes and other stochastic geometry draw their random
           numbers from it; without it, the rays traced for other ranks
@@ -52,6 +70,9 @@ namespace BARNEY_NS {
       vec3h       shadingNormal;
       vec3h       geometricNormal;
       uint16_t bsdfType   : 4;
+      /*! opacity of this hit, quantized to 12 bits to fit into what
+          would otherwise be padding (hits go over the network) */
+      uint16_t opacity    : 12;
       PackedBSDF::Data hitBSDF;
     };
     
@@ -114,7 +135,21 @@ namespace BARNEY_NS {
         uint16_t isShadowRay: 1;
         uint16_t crosshair  : 1;
         uint16_t _dbg       : 1;
+        /*! this is a 'straight visibility' ray, ie, a primary ray, or
+            the continuation of one behind a transparent surface; not
+            set for shadow rays or anything that got scattered */
+        uint16_t isStraight : 1;
+        /*! semi-transparent surfaces should report their hits, with
+            opacity, rather than stochastically accept/reject them. Only
+            ever set on straight rays, and only for the first
+            maxTransparencySteps generations */
+        uint16_t canReportTransparency : 1;
+        /*! this ray started right behind a transparent surface */
+        uint16_t isTransparencyRay : 1;
       };
+      /*! opacity of the current hit; always 1 unless the ray
+          has canReportTransparency set */
+      float hitOpacity;
       inline __rtc_device bool dbg() const {
         return _dbg;
       }
@@ -140,6 +175,7 @@ namespace BARNEY_NS {
       this->bsdfType  = packedBSDF.type;
       this->tMax      = t;
       this->P         = P;
+      this->hitOpacity = 1.f;
     }
     
     inline __rtc_device
@@ -196,6 +232,9 @@ namespace BARNEY_NS {
     {
       ray.bsdfType = PackedBSDF::INVALID;
       ray.isShadowRay = 1;
+      ray.isStraight            = 0;
+      ray.canReportTransparency = 0;
+      ray.isTransparencyRay     = 0;
       // iw: issue #66: initialize the dbg and crosshair flags; they
       // can still be overwritten but shouldn't be left uninitialized.
       ray._dbg        = 0;
@@ -236,6 +275,9 @@ namespace BARNEY_NS {
       ray.isShadowRay = mr.isShadowRay;
       ray.dbg         = mr._dbg;
       ray.crosshair   = mr.crosshair;
+      ray.isStraight            = mr.isStraight;
+      ray.canReportTransparency = mr.canReportTransparency;
+      ray.isTransparencyRay     = mr.isTransparencyRay;
       ray.rngSeed     = mr.rngSeed;
       return ray;
     }
@@ -251,6 +293,7 @@ namespace BARNEY_NS {
       hit.shadingNormal   = mr.shadingNormal;
       hit.geometricNormal = mr.geometricNormal;
       hit.bsdfType        = mr.bsdfType;
+      hit.opacity         = uint16_t(mr.hitOpacity * 4095.f + .5f);
       hit.hitBSDF         = mr.hitBSDF;
       return hit;
     }
@@ -266,6 +309,10 @@ namespace BARNEY_NS {
       mr.isShadowRay = ray.isShadowRay;
       mr._dbg        = ray.dbg;
       mr.crosshair   = ray.crosshair;
+      mr.isStraight            = ray.isStraight;
+      mr.canReportTransparency = ray.canReportTransparency;
+      mr.isTransparencyRay     = ray.isTransparencyRay;
+      mr.hitOpacity  = 1.f;
       mr.clearHit(ray.tMax);
       return mr;
     }
@@ -280,6 +327,7 @@ namespace BARNEY_NS {
       mr.shadingNormal   = hit.shadingNormal;
       mr.geometricNormal = hit.geometricNormal;
       mr.bsdfType        = hit.bsdfType;
+      mr.hitOpacity      = hit.opacity / 4095.f;
       mr.hitBSDF         = hit.hitBSDF;
       return mr;
     }

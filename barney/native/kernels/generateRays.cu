@@ -181,6 +181,9 @@ namespace BARNEY_NS {
       ray.clearHit();
       ray.isShadowRay = false;
       ray.isInMedium  = false;
+      ray.isStraight            = true;
+      ray.canReportTransparency = (maxTransparencySteps > 0);
+      ray.isTransparencyRay     = false;
       ray.tMax        = 1e30f;
       // Apply cutting plane (disabled if w < -1e28f)
       if (renderer.cutPlane.w > -1e28f) {
@@ -302,7 +305,7 @@ namespace BARNEY_NS {
                      renderers[device->deviceIdx]->getDD(),
                      accumID,
                      fb->renderPixels,
-                     device->rayQueue->_d_nextWritePos,
+                     &device->rayQueue->d_counters->numActive,
                      device->rayQueue->receiveAndShadeWriteQueue,
                      devFB->tileDescs,
                      enablePerRayDebug
@@ -315,7 +318,13 @@ namespace BARNEY_NS {
         SetActiveGPU forDuration(device);
         device->rtc->sync();
         device->rayQueue->swapAfterGeneration();
-        device->rayQueue->numActive = device->rayQueue->readNumActive();
+        device->rayQueue->readCounters();
+        /* raygen only counts the rays; every one of them can report
+           transparency, and none is a shadow ray */
+        device->rayQueue->numCanReportTransparency
+          = maxTransparencySteps > 0
+          ? device->rayQueue->numActive
+          : 0;
       }
     }
 

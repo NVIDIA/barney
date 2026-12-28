@@ -19,6 +19,18 @@ option(BARNEY_TEST_GALAXY    "Enable experimental 'Galaxy' global trace (MPI, CU
 # (>= 4.4) instead
 option(BARNEY_USE_SYSTEM_EMBREE "Use system embree for the CPU backend" OFF)
 
+# for surfaces with alphaMode 'blend': how many transparent surfaces a
+# directly visible ('straight visibility') path can pass through with
+# proper blending (shade the surface *and* continue the ray behind it)
+# before falling back to stochastically accepting/rejecting hits. Each
+# step can add two more rays per pixel to the peak ray queue size; 0
+# disables this, and makes all transparency stochastic.
+set(BARNEY_MAX_TRANSPARENCY_STEPS 2 CACHE STRING
+  "Max number of blended transparent surfaces along directly visible paths (0 = all stochastic)")
+if (NOT BARNEY_MAX_TRANSPARENCY_STEPS MATCHES "^[0-9]+$")
+  message(FATAL_ERROR "BARNEY_MAX_TRANSPARENCY_STEPS must be a non-negative integer")
+endif()
+
 option(BARNEY_BUILD_BSDF_TESTS "Build numerical packed BSDF quality tests" OFF)
 option(BARNEY_BUILD_TANGENT_TESTS "Build numerical tangent generation tests" OFF)
 option(BARNEY_BUILD_VOLUME_LIGHTING_TESTS "Build volume lighting regression tests" OFF)
