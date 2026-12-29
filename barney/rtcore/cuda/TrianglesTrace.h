@@ -3,11 +3,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /*! \file TrianglesTrace.h Specialized closest-hit traversal for worlds
-    in which every candidate hit is accepted, and every instance is a
-    triangle group with a 4-wide BVH (see WideBVH.h).
+    in which every instance is a triangle group with a 4-wide BVH (see
+    WideBVH.h).
 
     Unlike TraceInterface::traceRay() this doesn't call any device
-    programs; it only records the closest hit, and a second kernel then
+    programs (other than an inlined filter that can reject hits); it only records the closest hit, and a second kernel then
     computes that hit's shading data, once per ray. This allows for
     keeping all traversal state in registers (the general traceRay()
     keeps it in the TraceInterface, whose address goes to the device
@@ -17,6 +17,7 @@
 
 #include "rtcore/cuda/Group.h"
 #include <cuBQL/math/Ray.h>
+#include <type_traits>
 
 namespace BARNEY_NS {
   namespace rtc {
@@ -121,6 +122,12 @@ namespace BARNEY_NS {
           shared memory, a thread's entries are BLOCK apart */
       using StackEntry = uint2;
 
+      /*! filter for trace() that accepts all hits */
+      struct AcceptAll {
+        __device__ __forceinline__
+        bool operator()(const TriangleHit &) const { return true; }
+      };
+      
       /*! cut plane to reject hits with, in world space */
       struct CutPlane {
         vec3f org, dir;
@@ -145,15 +152,17 @@ namespace BARNEY_NS {
           an occlusion-only ray found its hit. s_my: this thread's column
           of the shared stack; deeper entries go to l_ent. tmax must be
           finite (see WideNode4::EMPTY) */
-      template<bool CUT>
+      template<bool CUT, typename Filter>
       __device__ __forceinline__
-      bool traverseWide4(const CutPlane &cut,
-                         const WideNode4 *nodes, const float4 *triV,
+      bool traverseWide4(const CutPlane &cut, const Filter &filter,
+                         const GeomGroup::DeviceRecord &group, int instID,
                          const vec3f &o, const vec3f &d, float t0,
                          float &tmax, int &bestPrim,
                          vec2f &bary, bool terminateOnHit,
                          int spBase, StackEntry *s_my, StackEntry *l_ent)
       {
+        const WideNode4 *const nodes = group.wideNodes;
+        const float4    *const triV  = group.triangles;
         const vec3f rcp(1.f/d.x,1.f/d.y,1.f/d.z);
         const vec3f ood = o * rcp;
         const float INF = __int_as_float(0x7f800000);
@@ -221,6 +230,12 @@ namespace BARNEY_NS {
               float t, u, v;
               bool hit = intersectTriangle(A,B,C,o,d,t0,tmax,t,u,v);
               if constexpr (CUT) hit = hit && !cut.rejects(t);
+              if constexpr (!std::is_same<Filter,AcceptAll>::value)
+                if (hit) {
+                  const GeomGroup::Prim prim = group.prims[ofs+i];
+                  hit = filter(TriangleHit{vec2f(u,v),prim.primID,
+                                           prim.geomID,instID,t});
+                }
               if (hit) {
                 // (the caller sets bestInst when tmax shrank)
                 tmax = t;
@@ -327,9 +342,11 @@ namespace BARNEY_NS {
 
       /*! two-level traversal: binary BVH over the instances, 4-wide BVHs
           over each instance's triangles. CUT: reject hits on the
-          invisible side of the cut plane. If terminateOnHit is set this
+          invisible side of the cut plane. filter(TriangleHit) gets
+          called for each hit that's closer than the closest one so far,
+          and returns whether to accept it. If terminateOnHit is set this
           returns the first hit it finds, not the closest one */
-      template<bool CUT>
+      template<bool CUT, typename Filter>
       __device__ __forceinline__
       TriangleHit trace(rtc::AccelHandle world,
                         vec3f org,
@@ -337,7 +354,8 @@ namespace BARNEY_NS {
                         float t0,
                         float t1,
                         bool terminateOnHit,
-                        vec4f cutPlane)
+                        vec4f cutPlane,
+                        const Filter &filter)
       {
         __shared__ StackEntry s_ent[SMEM_DEPTH][BLOCK];
         StackEntry l_ent[LOCAL_DEPTH];
@@ -381,8 +399,7 @@ namespace BARNEY_NS {
               if (d.z == 0.f) d.z = 1e-20f;
               const float tBefore = tmax;
               const bool done
-                = traverseWide4<CUT>(cut,inst->group.wideNodes,
-                                     inst->group.triangles,
+                = traverseWide4<CUT>(cut,filter,inst->group,instID,
                                      o,d,t0,tmax,bestPrim,h.barycentrics,
                                      terminateOnHit,sp,s_my,l_ent);
               // hits are only accepted below tmax, so it shrank iff

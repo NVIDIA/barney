@@ -19,24 +19,33 @@ namespace BARNEY_NS {
 
       static inline __rtc_device
       void anyHit(rtc::TraceInterface &ti)
-      { processHit<true>(ti,*(MergedRay *)ti.getPRD()); }
-
-      /*! compute the current hit's shading data, and write it to the
-          ray. If canReject is false then this hit is already known to
-          be the closest one, and (fully) opaque; otherwise this may
-          also reject it, because of cut plane or transparency */
-      template<bool canReject>
-      static inline __rtc_device
-      void processHit(rtc::TraceInterface &ti, MergedRay &ray)
       {
-        const OptixGlobals &globals = OptixGlobals::get(ti);
-        const World::DD &world = globals.world;
-#ifdef NDEBUG
-        bool dbg = false;
-#else
-        bool dbg = ray.dbg();
-#endif
-        // if (dbg) printf("=======================================================\n");
+        auto &ray = *(MergedRay *)ti.getPRD();
+        // Cut-plane: reject hits on the invisible side
+        if (OptixGlobals::hitOnInvisibleSide(OptixGlobals::get(ti),
+                                             ti.getRayTmax(), ti)) {
+          ti.ignoreIntersection();
+          return;
+        }
+        processHit<true>(ti,ray);
+      }
+
+      /*! the triangle that got hit */
+      struct Surface {
+        vec3i triangle;
+        vec3f v0, v1, v2;
+      };
+
+      /*! compute all of the current hit's attributes other than the
+          tangents */
+      static inline __rtc_device
+      void computeAttributes(rtc::TraceInterface &ti,
+                             bool isShadowRay,
+                             Surface &surface,
+                             HitAttributes &hitData,
+                             bool dbg)
+      {
+        const World::DD &world = OptixGlobals::get(ti).world;
         auto &self = *(Triangles::DD*)ti.getProgramData();
         const float u = ti.getTriangleBarycentrics().x;
         const float v = ti.getTriangleBarycentrics().y;
@@ -44,16 +53,11 @@ namespace BARNEY_NS {
         int instID    = ti.getInstanceID();
         float depth   = ti.getRayTmax();
 
-        // Cut-plane: reject hits on the invisible side
-        if (canReject && OptixGlobals::hitOnInvisibleSide(globals, depth, ti)) {
-          ti.ignoreIntersection();
-          return;
-        }
-
-        vec3i triangle = self.indices[primID];
-        vec3f v0 = self.vertices[triangle.x];
-        vec3f v1 = self.vertices[triangle.y];
-        vec3f v2 = self.vertices[triangle.z];
+        const vec3i triangle
+          = surface.triangle = self.indices[primID];
+        const vec3f v0 = surface.v0 = self.vertices[triangle.x];
+        const vec3f v1 = surface.v1 = self.vertices[triangle.y];
+        const vec3f v2 = surface.v2 = self.vertices[triangle.z];
         // Geometric face normal is the seed/fallback; a per-vertex
         // vertex.normal (if any) overrides it via normalAttribute in
         // setHitAttributes below, exactly like tangents.
@@ -68,7 +72,6 @@ namespace BARNEY_NS {
         const vec3f osP  = (1.f-u-v)*v0 + u*v1 + v*v2;
         vec3f P  = ti.transformPointFromObjectToWorldSpace(osP);
 
-        HitAttributes hitData;
         hitData.worldPosition   = P;
         hitData.worldGeometricNormal = normalizeSurfaceNormal(
           ti.transformNormalFromObjectToWorldSpace(osN));
@@ -77,7 +80,7 @@ namespace BARNEY_NS {
         hitData.primID          = primID;
         hitData.instID          = instID;
         hitData.t               = depth;
-        hitData.isShadowRay     = ray.isShadowRay;
+        hitData.isShadowRay     = isShadowRay;
 
         auto interpolator
           = [triangle,u,v,primID,dbg](const GeometryAttribute::DD &attrib,
@@ -97,7 +100,79 @@ namespace BARNEY_NS {
         hitData.worldShadingNormal
           = normalizeSurfaceNormal(ti.transformNormalFromObjectToWorldSpace
           ((const vec3f&)hitData.objectNormal));
+      }
 
+      /*! whether a surface with given coverage should count as hit, or
+          get ignored. Rays that can report transparency accept
+          everything that isn't fully transparent; all others decide
+          randomly */
+      static inline __rtc_device
+      bool acceptCoverage(float coverage,
+                          bool canReportTransparency,
+                          const vec3f &objectPosition,
+                          RNGSeed &rngSeed)
+      {
+        if (coverage < minOpacity)
+          return false;
+        if (coverage >= 1.f || canReportTransparency)
+          return true;
+        rngSeed.next(std::bit_cast<uint32_t>(objectPosition.x));
+        rngSeed.next(std::bit_cast<uint32_t>(objectPosition.y));
+        rngSeed.next(std::bit_cast<uint32_t>(objectPosition.z));
+        Random rng(rngSeed,290374u);
+        return !(rng() > coverage);
+      }
+
+      /*! only decide whether the current hit should be accepted, without
+          computing any shading data. Does not check the cut plane */
+      static inline __rtc_device
+      bool acceptHit(rtc::TraceInterface &ti,
+                     bool isShadowRay,
+                     bool canReportTransparency,
+                     RNGSeed &rngSeed)
+      {
+        const World::DD &world = OptixGlobals::get(ti).world;
+        auto &self = *(Triangles::DD*)ti.getProgramData();
+        const DeviceMaterial &material
+          = world.materials[self.materialID];
+        if (material.alphaMode == AlphaMode::Opaque)
+          return true;
+        Surface surface;
+        HitAttributes hitData;
+        computeAttributes(ti,isShadowRay,surface,hitData,false);
+        const float coverage
+          = material.coverage(hitData,world.samplers,false);
+        return acceptCoverage(coverage,canReportTransparency,
+                              hitData.objectPosition,rngSeed);
+      }
+      
+      /*! compute the current hit's shading data, and write it to the
+          ray. If canReject is true this may also reject the hit because
+          of its opacity; if not, then this hit is already known to be
+          the closest one. */
+      template<bool canReject>
+      static inline __rtc_device
+      void processHit(rtc::TraceInterface &ti, MergedRay &ray)
+      {
+        const OptixGlobals &globals = OptixGlobals::get(ti);
+        const World::DD &world = globals.world;
+#ifdef NDEBUG
+        bool dbg = false;
+#else
+        bool dbg = ray.dbg();
+#endif
+        auto &self = *(Triangles::DD*)ti.getProgramData();
+        const int primID = ti.getPrimitiveIndex();
+        const int instID = ti.getInstanceID();
+
+        Surface surface;
+        HitAttributes hitData;
+        computeAttributes(ti,ray.isShadowRay,surface,hitData,dbg);
+        const vec3i triangle = surface.triangle;
+        const vec3f v0 = surface.v0;
+        const vec3f v1 = surface.v1;
+        const vec3f v2 = surface.v2;
+        
         const DeviceMaterial &material
           = world.materials[self.materialID];
 
@@ -162,22 +237,14 @@ namespace BARNEY_NS {
         }
       
         const float coverage
-          = canReject
+          = (canReject || ray.canReportTransparency)
           ? material.coverage(hitData,world.samplers,dbg)
           : 1.f;
-        if (coverage < minOpacity) {
+        if (canReject
+            && !acceptCoverage(coverage,ray.canReportTransparency,
+                               hitData.objectPosition,ray.rngSeed)) {
           ti.ignoreIntersection();
           return;
-        }
-        if (coverage < 1.f && !ray.canReportTransparency) {
-          ray.rngSeed.next(std::bit_cast<uint32_t>(osP.x));
-          ray.rngSeed.next(std::bit_cast<uint32_t>(osP.y));
-          ray.rngSeed.next(std::bit_cast<uint32_t>(osP.z));
-          Random rng(ray.rngSeed,290374u);
-          if (rng() > coverage) {
-            ti.ignoreIntersection();
-            return;
-          }
         }
         material.setHit(ray,hitData,world.samplers,dbg,
                         ray.canReportTransparency ? coverage : 1.f);

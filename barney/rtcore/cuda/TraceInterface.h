@@ -229,7 +229,8 @@ namespace BARNEY_NS {
 
 /*! the general trace kernel, which calls device programs for each hit;
     and the ones for triangles-only worlds (see TrianglesTrace.h):
-    traversal without and with cut plane, and 'resolve', which computes
+    traversal without and with cut plane, or with a test for both cut
+    plane and opacity, and 'resolve', which computes
     the shading data for the hits that those found. The traversal
     kernels' launch bounds limit how many registers these can use, such
     that 1024 threads can run on each SM at the same time. */
@@ -247,6 +248,11 @@ namespace BARNEY_NS {
   void rtc_cuda_traverseCut_##name(const void *lpData,                  \
                                    rtc::TriangleHit *triangleHits)      \
   RTC_CUDA_KERNEL_BODY(Class::traverse<true>(lpData,triangleHits))      \
+                                                                        \
+  __global__ __launch_bounds__(rtc::tri::BLOCK)                         \
+  void rtc_cuda_traverseAlpha_##name(const void *lpData,                \
+                                     rtc::TriangleHit *triangleHits)    \
+  RTC_CUDA_KERNEL_BODY(Class::traverseAlpha(lpData,triangleHits))       \
                                                                         \
   __global__ __launch_bounds__(256)                                     \
   void rtc_cuda_resolve_##name(const void *lpData,                      \
@@ -282,6 +288,9 @@ namespace BARNEY_NS {
     const int nb = ::owl::common::divRoundUp(numRays,bs);               \
     if (mode == rtc::TRACE_TRIANGLES_CUT)                               \
       rtc_cuda_traverseCut_##name<<<nb,bs,0,device->stream>>>           \
+        (d_lpData,triangleHits);                                        \
+    else if (mode == rtc::TRACE_TRIANGLES_ALPHA)                        \
+      rtc_cuda_traverseAlpha_##name<<<nb,bs,0,device->stream>>>         \
         (d_lpData,triangleHits);                                        \
     else                                                                \
       rtc_cuda_traverse_##name<<<nb,bs,0,device->stream>>>              \

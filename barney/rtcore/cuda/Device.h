@@ -22,7 +22,10 @@ namespace BARNEY_NS {
           no hit ever gets rejected */
       TRACE_TRIANGLES,
       /*! same, but rejecting hits on the invisible side of a cut plane */
-      TRACE_TRIANGLES_CUT
+      TRACE_TRIANGLES_CUT,
+      /*! same, but any hit may also get rejected because of its
+          opacity; works with and without cut plane */
+      TRACE_TRIANGLES_ALPHA
     };
 
     struct Buffer;
