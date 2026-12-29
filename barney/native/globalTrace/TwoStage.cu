@@ -191,6 +191,17 @@ namespace BARNEY_NS {
       all GPUs that have same phsycail ID in all OTHER ranks, but NOT
       with other GPUs in same rank
     */
+    /*! (asynchronously) copy that part of an exchange that a rank
+        would otherwise send to itself. Do not use MPI for that: open
+        mpi moves device memory that a rank sends to itself through host
+        memory, at around 1GB/s */
+    template<typename T>
+    void TwoStage::copyOwnShare(T *dst, const T *src, int count)
+    {
+      if (count > 0)
+        device->rtc->copyAsync(dst,src,count*sizeof(T));
+    }
+
     void TwoStage::sendAndReceiveRays_crossNodes()
     {
       ENTER();
@@ -235,10 +246,14 @@ namespace BARNEY_NS {
           if (logQueues) 
             printf("splat-cross r%i receiving %i from %i (q 0->1)\n",
                    myGID,recvCount,rankOf(h,gpuIdx));
-          world.recv(rankOf(h,gpuIdx),0,raysOnly[1]+recvOfs,
-                     recvCount,req);
+          if (h == hostIdx) {
+            copyOwnShare(raysOnly[1]+recvOfs,ourRays,recvCount);
+          } else {
+            world.recv(rankOf(h,gpuIdx),0,raysOnly[1]+recvOfs,
+                       recvCount,req);
+            requests.push_back(req);
+          }
           recvOfs += recvCount;
-          requests.push_back(req);
         }
         crossNodes.sumRaysReceived = recvOfs;
         if (logQueues) 
@@ -246,6 +261,7 @@ namespace BARNEY_NS {
                  myGID,crossNodes.sumRaysReceived);
     
         for (int h=0;h<numHosts;h++) {
+          if (h == hostIdx) continue;
           MPI_Request req;
           if (logQueues) 
             printf("splat-cross r%i sending %i to %i (q 0->1)\n",
@@ -255,6 +271,7 @@ namespace BARNEY_NS {
         }
     
         BN_MPI_CALL(Waitall(requests.size(),requests.data(),MPI_STATUSES_IGNORE));
+        device->rtc->sync();
       }
       LEAVE(recvOfs,"sendAndReceiveRays_crossNodes");
     }
@@ -296,6 +313,7 @@ namespace BARNEY_NS {
                                MPI_BYTE,
                                intraNode.comm));
       } else {
+        device->rtc->sync();
         std::vector<MPI_Request> requests;
         int recvOfs = 0;
         for (int g=0;g<gpusPerHost;g++) {
@@ -306,11 +324,15 @@ namespace BARNEY_NS {
           if (logQueues) 
             printf("splat-intra r%i receiving %i from %i (q 1->0)\n",
                    myGID,raysOnPeer,rankOf(hostIdx,g));
-          world.recv(rankOf(hostIdx,g),0,
-                     raysOnly[0]+recvOfs,raysOnPeer,
-                     req);
+          if (g == gpuIdx) {
+            copyOwnShare(raysOnly[0]+recvOfs,raysOnly[1],raysOnPeer);
+          } else {
+            world.recv(rankOf(hostIdx,g),0,
+                       raysOnly[0]+recvOfs,raysOnPeer,
+                       req);
+            requests.push_back(req);
+          }
           recvOfs += raysOnPeer;
-          requests.push_back(req);
         }
         intraNode.sumRaysReceived = recvOfs;
         if (logQueues) 
@@ -321,6 +343,7 @@ namespace BARNEY_NS {
         for (int h=0;h<numHosts;h++)
           numRaysWeHave += global.rayCounts[rankOf(h,gpuIdx)];
         for (int g=0;g<gpusPerHost;g++) {
+          if (g == gpuIdx) continue;
           MPI_Request req;
           if (logQueues) 
             printf("splat-intra r%i sending %i to %i (q 1->0)\n",
@@ -331,6 +354,7 @@ namespace BARNEY_NS {
           requests.push_back(req);
         }
         BN_MPI_CALL(Waitall(requests.size(),requests.data(),MPI_STATUSES_IGNORE));
+        device->rtc->sync();
       }
     
       LEAVE(recvOfs,"sendAndReceiveRays_intraNode");
@@ -441,19 +465,25 @@ namespace BARNEY_NS {
                               MPI_BYTE,
                               intraNode.comm));
       } else {
+        device->rtc->sync();
         std::vector<MPI_Request> requests;
         int recvOfs = 0;
+        T *ownShare = nullptr;
         for (int g=0;g<gpusPerHost;g++) {
           MPI_Request req;
           int recvCount = 0;
           for (int h=0;h<numHosts;h++)
             recvCount += global.rayCounts[rankOf(h,gpuIdx)];
-          world.recv(rankOf(hostIdx,g),0,
-                     buffers[1]+recvOfs,recvCount,req);
+          if (g == gpuIdx)
+            ownShare = buffers[1]+recvOfs;
+          else {
+            world.recv(rankOf(hostIdx,g),0,
+                       buffers[1]+recvOfs,recvCount,req);
+            requests.push_back(req);
+          }
           if (logQueues) 
             printf("xchg-intra r%i receiving %i from %i (q0->1)\n",
                    myGID,recvCount,rankOf(hostIdx,g));
-          requests.push_back(req);
           recvOfs += recvCount;
         }
 
@@ -464,15 +494,20 @@ namespace BARNEY_NS {
           for (int h=0;h<numHosts;h++)
             sendCount += global.rayCounts[rankOf(h,g)];
           MPI_Request req;
-          world.send(rankOf(hostIdx,g),0,
-                     buffers[0]+sendOfs,sendCount,req);
+          if (g == gpuIdx)
+            copyOwnShare(ownShare,buffers[0]+sendOfs,sendCount);
+          else {
+            world.send(rankOf(hostIdx,g),0,
+                       buffers[0]+sendOfs,sendCount,req);
+            requests.push_back(req);
+          }
           if (logQueues) 
             printf("xchg-intra r%i sending %i to %i (q0->1)\n",
                    myGID,sendCount,rankOf(hostIdx,g));
-          requests.push_back(req);
           sendOfs += sendCount;
         }
         BN_MPI_CALL(Waitall(requests.size(),requests.data(),MPI_STATUSES_IGNORE));
+        device->rtc->sync();
       }
       LEAVE(recvOfs,"exchangeHits_intraNode");
     }
@@ -542,8 +577,10 @@ namespace BARNEY_NS {
                               MPI_BYTE,
                               crossNodes.comm));
       } else {
+        device->rtc->sync();
         std::vector<MPI_Request> requests;
         int recvOfs = 0;
+        T *ownShare = nullptr;
         int recvCount = global.rayCounts[rankOf(hostIdx,gpuIdx)];
         for (int h=0;h<numHosts;h++) {
           MPI_Request req;
@@ -551,9 +588,13 @@ namespace BARNEY_NS {
           if (logQueues) 
             printf("xchg-intra r%i receiving %i from %i (q1->0)\n",
                    myGID,recvCount,rankOf(h,gpuIdx));
-          world.recv(rankOf(h,gpuIdx),0,
-                     buffers[0]+recvOfs,recvCount,req);
-          requests.push_back(req);
+          if (h == hostIdx)
+            ownShare = buffers[0]+recvOfs;
+          else {
+            world.recv(rankOf(h,gpuIdx),0,
+                       buffers[0]+recvOfs,recvCount,req);
+            requests.push_back(req);
+          }
           recvOfs += recvCount;
         }
 
@@ -565,13 +606,18 @@ namespace BARNEY_NS {
           if (logQueues) 
             printf("xchg-intra r%i sending %i to %i (q1->0)\n",
                    myGID,sendCount,rankOf(h,gpuIdx));
-          world.send(rankOf(h,gpuIdx),0,
-                     buffers[1]+sendOfs,sendCount,req);
-          requests.push_back(req);
+          if (h == hostIdx)
+            copyOwnShare(ownShare,buffers[1]+sendOfs,sendCount);
+          else {
+            world.send(rankOf(h,gpuIdx),0,
+                       buffers[1]+sendOfs,sendCount,req);
+            requests.push_back(req);
+          }
           sendOfs += sendCount;
         }
     
         BN_MPI_CALL(Waitall(requests.size(),requests.data(),MPI_STATUSES_IGNORE));
+        device->rtc->sync();
       }
       LEAVE(recvOfs,"exchangeHits_crossNodes");
     }

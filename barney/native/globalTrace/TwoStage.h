@@ -53,6 +53,8 @@ namespace BARNEY_NS {
       /*! make sure all buffers we need are allocated */
       void allocBuffers(bool needHitIDs);
       void exchangeHowManyRaysEachDeviceHas();    
+      template<typename T>
+      void copyOwnShare(T *dst, const T *src, int count);
       void sendAndReceiveRays_crossNodes();
       void sendAndReceiveRays_intraNode();
       /*! exchange one kind of per-ray hit data (Hit, or HitIDs)
