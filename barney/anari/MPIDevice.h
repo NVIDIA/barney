@@ -20,6 +20,8 @@ namespace BARNEY_NS {
       BNContext createContext(const std::vector<int> &dataRanks,
                               const std::vector<int> &gpuIDs);
       void initMPI() override;
+      /*! initialize MPI if the app hasn't already done so */
+      void makeSureMPIisInitialized();
       void deviceCommitParameters() override;
       /*! same as the regular barney device, plus KHR_DATA_PARALLEL_MPI */
       const char **extensions() override;

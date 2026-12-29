@@ -55,22 +55,37 @@ namespace BARNEY_NS {
         MPI_Comm_free(&comm);
     }
   
-    void BarneyMPIDevice::initMPI() 
+    void BarneyMPIDevice::makeSureMPIisInitialized()
     {
-      assert(comm
-             && "BarneyMPIDevice - comm not set!?");
-    
       int mpiInitialized = 0;
       MPI_Initialized(&mpiInitialized);
 
       if (!mpiInitialized) {
         std::cout << "#barney: anari_barney device created in MPI mode (loaded from barney_mpi device in either mpi or default mode), but MPI not yet initialized. Doing so now, but this is not how it should be."
                   << std::endl;
+
+        /* open mpi only enables direct GPU-to-GPU transfers between
+           ranks on the same node if there already is an active GPU
+           context when it gets initialized, and otherwise silently
+           copies everything through host memory, which is several
+           times slower. */
+        const int numGPUs = rtc::physicalDeviceCount();
+        const int gpuID   = std::max(0,getParam<int>("cudaDevice",0));
+        if (numGPUs > 0 && !rtc::activateGPU(gpuID % numGPUs))
+          std::cerr << "#barney: could not activate GPU before "
+                    << "initializing MPI; MPI may be slow" << std::endl;
+
         int required = MPI_THREAD_MULTIPLE;
         int provided = 0;
         MPI_Init_thread(nullptr,nullptr,required,&provided);
       }
-
+    }
+    
+    void BarneyMPIDevice::initMPI() 
+    {
+      assert(comm
+             && "BarneyMPIDevice - comm not set!?");
+    
       int rank,size;
       MPI_Comm_rank(comm, &rank);
       MPI_Comm_size(comm, &size);
@@ -95,6 +110,7 @@ namespace BARNEY_NS {
                && "BarneyMPI: app did set comm, but set it to a null communicator?");
       } else {
         std::cout << "#banari: Device started in MPI mode, but no MPI Communicator passed to it; started with a MPI_Comm_dup() of MPI_COMM_WORLD" << std::endl;
+        makeSureMPIisInitialized();
         MPI_Comm_dup(MPI_COMM_WORLD, &comm);
         commNeedsFree = true;
       }

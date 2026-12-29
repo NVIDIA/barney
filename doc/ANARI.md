@@ -76,6 +76,16 @@ hold one copy of the scene, each of which gets an equal share. Smaller
 values reduce memory usage and MPI message sizes, but require more waves
 per frame.
 
+## Using Multiple GPUs with MPI
+
+Applications that use barney's MPI device should make sure that each rank
+has an active CUDA context on the GPU it is going to use *before* they
+call `MPI_Init()`, for example by calling `cudaSetDevice()` and then
+allocating a few bytes of GPU memory. Open MPI (at least up to 5.0.10)
+otherwise silently disables direct GPU-to-GPU transfers between ranks on
+the same node, and copies everything through host memory, which is several
+times slower. Barney cannot fix this once MPI is initialized.
+
 ## Depth and ID Channels
 
 `channel.depth`, `channel.normal`, and all ID channels describe the

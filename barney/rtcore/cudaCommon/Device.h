@@ -64,5 +64,9 @@ namespace BARNEY_NS {
     /*! get a unique hash for a given physical device. */
     size_t getPhysicalDeviceHash(int gpuID);
 
+    /*! make this the calling thread's active gpu, and make sure that
+        it has a context; returns false if that's not possible */
+    bool activateGPU(int gpuID);
+
   }
 }
