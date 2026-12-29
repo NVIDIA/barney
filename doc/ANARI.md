@@ -71,7 +71,7 @@ added as is possible without any risk of later waves overflowing the
 queue. Different samples of the same pixel can be part of the same wave.
 
 The size can be set with the `BARNEY_MAX_RAY_QUEUE_SIZE` cmake option
-(default: 1048576 rays). This is the total for all GPUs that together
+(default: 4194304 rays). This is the total for all GPUs that together
 hold one copy of the scene, each of which gets an equal share. Smaller
 values reduce memory usage and MPI message sizes, but require more waves
 per frame.
