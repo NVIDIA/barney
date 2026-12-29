@@ -90,6 +90,14 @@ namespace BARNEY_NS {
 
       /*! cutting plane (nx,ny,nz,d); disabled when w <= -1e28 */
       vec4f            cutPlane{0.f, 0.f, 0.f, -1e30f};
+
+#if BARNEY_RTC_CUDA
+      /*! which trace kernel(s) to use */
+      rtc::TraceMode   traceMode = rtc::TRACE_GENERAL;
+      /*! whether shadow rays can stop at the first hit they find,
+          rather than looking for the closest one */
+      int              shadowAnyHit = 0;
+#endif
     };
 
 #if BARNEY_DEVICE_PROGRAM

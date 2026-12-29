@@ -173,6 +173,7 @@ namespace BARNEY_NS {
         mode = AlphaMode::Opaque;
 
       dd.alphaMode = mode;
+      packedAlphaMode = mode;
       dd.alphaCutoff = alphaCutoffSet ? alphaCutoff : 0.5f;
     }
 

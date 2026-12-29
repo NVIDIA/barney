@@ -17,6 +17,7 @@ namespace BARNEY_NS {
     struct DeviceMaterial;
     struct HostMaterial;
     struct Group;
+    struct Geometry;
     
     /*! the rendering/path racing related part of a model that describes
       global render settings like light sources, background, envmap,
@@ -86,6 +87,13 @@ namespace BARNEY_NS {
         if (!instanceGroup) return 0;
         return rtc::getAccelHandle(instanceGroup);
       }
+
+      /*! whether all geometries in this world have opaque materials */
+      bool allMaterialsOpaque() const;
+      
+      /*! all (different) geometries in the instanced groups, as of the
+          last build() */
+      std::vector<std::shared_ptr<Geometry>> uniqueGeoms;
       
 #if BARNEY_GALAXY
       /*! set whenever this world's instance group (tlas) changes -

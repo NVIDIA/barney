@@ -14,6 +14,17 @@ namespace BARNEY_NS {
         empty string if no such problem is known */
     inline std::string unusableReason() { return ""; }
     
+    /*! which trace kernel(s) to use; see RTC_EXPORT_TRACE2D */
+    enum TraceMode {
+      /*! handles everything */
+      TRACE_GENERAL = 0,
+      /*! only for worlds where canUseWideBVH() is true, and in which
+          no hit ever gets rejected */
+      TRACE_TRIANGLES,
+      /*! same, but rejecting hits on the invisible side of a cut plane */
+      TRACE_TRIANGLES_CUT
+    };
+
     struct Buffer;
     struct Device;
     struct Geom;
@@ -55,7 +66,18 @@ namespace BARNEY_NS {
                            const void *initValues = 0);
       void freeBuffer(Buffer *);
       Denoiser *createDenoiser();
-      
+
+      /*! returns device memory of (at least) the given size, for the
+          trace kernels to store temporary data in. This memory gets
+          re-used by every trace launch on this device */
+      void *getTraceScratch(size_t numBytes);
+
+      /*! whether to build 4-wide BVHs (see WideBVH.h) for triangle
+          groups; only affects groups built after this gets changed */
+      bool   useWideBVH = true;
+    private:
+      void  *traceScratch      = 0;
+      size_t traceScratchBytes = 0;
     };
 
     struct Denoiser
@@ -75,6 +97,10 @@ namespace BARNEY_NS {
     };
 
     rtc::AccelHandle getAccelHandle(Group *ig);
+
+    /*! whether everything in this instance group is a triangle group
+        with a 4-wide BVH, so we can use the kernels in TrianglesTrace.h */
+    bool canUseWideBVH(Group *ig);
   }
 }
 

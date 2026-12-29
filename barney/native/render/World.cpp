@@ -11,6 +11,7 @@
 #include "native/Group.h"
 #include "native/light/Light.h"
 #include "native/common/InstanceTransform.h"
+#include <set>
 
 namespace BARNEY_NS {
   namespace native {
@@ -391,6 +392,14 @@ namespace BARNEY_NS {
       }
     }
     
+    bool World::allMaterialsOpaque() const
+    {
+      for (auto &geom : uniqueGeoms)
+        if (!geom->getMaterial()->isOpaque())
+          return false;
+      return true;
+    }
+    
     void World::build()
     {
       // Keep light extraction identical to transform-only updates.
@@ -415,6 +424,15 @@ namespace BARNEY_NS {
                                            rtcTransforms);
       if (instanceGroup)
         instanceGroup->buildAccel();
+
+      uniqueGeoms.clear();
+      std::set<Object *> alreadyDone;
+      for (auto &group : instances.groups) {
+        if (!group || !alreadyDone.insert(group.get()).second) continue;
+        for (auto &geom : group->geoms)
+          if (geom && alreadyDone.insert(geom.get()).second)
+            uniqueGeoms.push_back(geom);
+      }
 #if BARNEY_GALAXY
       updateGalaxyBounds();
 #endif

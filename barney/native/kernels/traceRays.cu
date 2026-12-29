@@ -53,6 +53,24 @@ namespace BARNEY_NS {
         dd.world     = world->getDD();//,rngSeed);
         dd.accel     = world->getInstanceAccel();
         dd.cutPlane  = activeCutPlane;
+#if BARNEY_RTC_CUDA
+        // use the (much faster) triangles-only kernels if possible;
+        // these can't reject any hits other than for a cut plane
+        dd.traceMode = rtc::TRACE_GENERAL;
+        if (world->instanceGroup
+            && rtc::canUseWideBVH(world->instanceGroup)
+            && world->allMaterialsOpaque()) {
+          const vec4f &cp = activeCutPlane;
+          const bool haveCutPlane
+            =  cp.w > -1e28f
+            && (cp.x != 0.f || cp.y != 0.f || cp.z != 0.f || cp.w < 0.f);
+          dd.traceMode
+            = haveCutPlane
+            ? rtc::TRACE_TRIANGLES_CUT
+            : rtc::TRACE_TRIANGLES;
+        }
+        dd.shadowAnyHit = !FromEnv::explicitlyDisabled("shadowAnyHit");
+#endif
 
         if (FromEnv::logQueues) {
           std::stringstream ss;

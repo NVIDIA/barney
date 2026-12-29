@@ -5,6 +5,7 @@
 #pragma once
 
 #include "rtcore/cudaCommon/Device.h"
+#include "rtcore/cuda/WideBVH.h"
 #include <cuBQL/bvh.h>
 
 namespace BARNEY_NS {
@@ -45,6 +46,15 @@ namespace BARNEY_NS {
         uint32_t sbtEntrySize;
         // 28b..32b
         uint32_t/*bool*/ isTrianglesGroup;
+        // 32..40b
+        /*! triangle groups only: 4-wide BVH over the group's
+            triangles; null if not built */
+        const WideNode4 *wideNodes;
+        // 40..48b
+        /*! the triangles the wide nodes' leaves refer to, in the same
+            order as prims[]: [3*i+0] = v0, [3*i+1] = v1-v0, [3*i+2] =
+            v2-v0 (w is unused) */
+        const float4 *triangles;
       };
 
       virtual DeviceRecord getRecord() = 0;
@@ -82,6 +92,9 @@ namespace BARNEY_NS {
 
       DeviceRecord   *d_deviceRecord = 0;
       InstanceRecord *d_instanceRecords = 0;
+      /*! whether all (non-empty) instances are triangle groups that
+          have a 4-wide BVH; set in buildAccel() */
+      bool            allWide = false;
       bvh3f bvh = { 0,0,0,0 };
       const std::vector<Group *>  groups;
       const std::vector<int>      instanceIDs;
@@ -90,8 +103,15 @@ namespace BARNEY_NS {
     
     struct TrianglesGeomGroup : public GeomGroup {
       TrianglesGeomGroup(Device *device, const std::vector<Geom *> &geoms);
+      ~TrianglesGeomGroup() override;
       void buildAccel() override;
       DeviceRecord getRecord() override;
+
+      /*! see DeviceRecord */
+      WideNode4 *wideNodes = 0;
+      float4    *triangles = 0;
+    private:
+      void freeWide();
     };
     
     struct UserGeomGroup : public GeomGroup {

@@ -33,7 +33,7 @@ namespace BARNEY_NS {
       BARNEY_CUDA_CALL(MemcpyAsync(d_lpData,kernelData,
                                    sizeOfLP,cudaMemcpyDefault,device->stream));
       // device->sync();
-      traceLaunchFct(device,launchDims,d_lpData);
+      traceLaunchFct(device,launchDims,d_lpData,kernelData);
     }
     
   }

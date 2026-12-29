@@ -97,6 +97,14 @@ namespace BARNEY_NS {
 
       void packCoverage(DeviceMaterial &dd, bool opacityIdenticallyOne) const;
 
+      /*! whether the device material's coverage() is always 1, ie,
+          whether no hit on it ever gets rejected or blended. */
+      bool isOpaque() const { return packedAlphaMode == AlphaMode::Opaque; }
+      
+      /*! the alpha mode that packCoverage() last put into the device
+          material; materials that never call it are opaque */
+      mutable AlphaMode packedAlphaMode = AlphaMode::Opaque;
+
       bool alphaModeSet = false;
       bool alphaCutoffSet = false;
       // Only consulted when alphaModeSet is true (see packCoverage).

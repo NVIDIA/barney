@@ -15,6 +15,8 @@ namespace BARNEY_NS {
       affine3f worldToObjectXfm;
     };
     
+    struct TriangleHit;
+
     struct TraceInterface {
       inline __device__ void ignoreIntersection() 
       { rejectThisHit = true; }
@@ -107,6 +109,11 @@ namespace BARNEY_NS {
                     float t0,
                     float t1,
                     void *prdPtr);
+      
+      /*! make this object refer to the given hit, so a device program
+          can query its data */
+      inline __device__
+      void setCurrentHit(rtc::AccelHandle world, const TriangleHit &hit);
       
       inline __device__
       bool intersectTriangle(const vec3f v0,const vec3f v1,const vec3f v2, bool dbg=false);

@@ -80,6 +80,9 @@ namespace BARNEY_NS {
         int gpuID = gpuIDs[localDevIdx];
         int dgID = dataGroupIDs[localDevIdx];
         rtc::Device *rtc = new rtc::Device(gpuID);
+#if BARNEY_RTC_CUDA
+        rtc->useWideBVH = !FromEnv::explicitlyDisabled("wideBVH");
+#endif
         // int localDeviceRank = (int)allLocalDevices.size();
         Device *device 
           = new Device(rtc,topo.get(),this,localDevIdx);//localDeviceRank);
