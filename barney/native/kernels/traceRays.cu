@@ -18,14 +18,14 @@ namespace BARNEY_NS {
     __rtc_global
     void initHits(const rtc::ComputeInterface &ci,
                   const Ray *rays,
-                  Hit       *hits,
+                  Hits       hits,
                   HitIDs    *hitIDs,
                   int        numRays)
     {
 #if RTC_DEVICE_CODE
       const int tid = ci.getLaunchIndex().x;
       if (tid >= numRays) return;
-      hits[tid] = getHit(makeMergedRay(rays[tid]));
+      hits.setMiss(tid,rays[tid].tMax);
       if (hitIDs)
         hitIDs[tid] = HitIDs();
 #endif

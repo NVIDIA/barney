@@ -25,14 +25,14 @@ namespace BARNEY_NS {
         /*! the rays, hits, and hit IDs (if required) that this device
             is currently tracing */
         Ray    *rays   = nullptr;
-        Hit    *hits   = nullptr;
+        Hits    hits;
         HitIDs *hitIDs = nullptr;
         int     numRays = 0;
 
         /*! where to receive those that get forwarded to us. for rays
             we use the emit queue for that, which isn't otherwise used
             during trace */
-        Hit    *recvHits   = nullptr;
+        Hits    recvHits;
         HitIDs *recvHitIDs = nullptr;
         int     numRecv    = 0;
       };

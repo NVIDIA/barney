@@ -9,6 +9,7 @@
 #include <mutex>
 #include "native/WorkerTopo.h"
 #include "native/DeviceGroup.h"
+#include "native/render/Hits.h"
 
 #define BN_TRACK_LEAKS(a) /* nothing */
 
@@ -75,7 +76,6 @@ namespace BARNEY_NS {
     // };
 
     struct Ray;
-    struct Hit;
     struct HitIDs;
     struct GlobalTraceImpl;
 
@@ -178,7 +178,7 @@ namespace BARNEY_NS {
       /*! what one (local) device is supposed to trace */
       struct RaysToTrace {
         Ray    *rays;
-        Hit    *hits;
+        Hits    hits;
         /*! null if hit IDs aren't required */
         HitIDs *hitIDs;
         int     numRays;
@@ -224,6 +224,9 @@ namespace BARNEY_NS {
 
       /*! max of given value across all (worker) ranks */
       virtual int maxAcrossAllRanks(int value) = 0;
+
+      /*! bitwise 'or' of given value across all (worker) ranks */
+      virtual uint32_t orAcrossAllRanks(uint32_t value) = 0;
 
       /*! helper function to print a warning when app tries to create an
         object of certain kind and type that barney does not
@@ -301,8 +304,18 @@ namespace BARNEY_NS {
       /*! free all buffers whose size depends on that of the ray queues;
           called before those get resized */
       virtual void freeBuffers() = 0;
+
+      /*! set which HitFeatures hits need to have; that has to be the
+          same on all ranks. All arrays of hits use that layout, so if
+          it changes this frees all buffers. */
+      void setHitFeatures(uint32_t features);
+
+      /*! allocate an array of hits with the current features */
+      Hits allocHits(Device *device, size_t count) const;
+      static void freeHits(Device *device, Hits &hits);
     
       Context *const context;
+      uint32_t hitFeatures = 0;
     };
 
   

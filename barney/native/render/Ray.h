@@ -5,8 +5,11 @@
 #pragma once
 
 #include "native/common/half.h"
+#include "native/common/PackedNormal.h"
+#include "native/render/Hits.h"
 #include "native/packedBSDF/PackedBSDF.h"
 #include "native/common/random.h"
+#include <bit>
 
 namespace BARNEY_NS {
   namespace native {
@@ -72,18 +75,6 @@ namespace BARNEY_NS {
       RNGSeed  rngSeed;
     };
 
-    struct Hit {
-      float tHit;
-      vec3f       P;
-      vec3h       shadingNormal;
-      vec3h       geometricNormal;
-      uint16_t bsdfType   : 4;
-      /*! opacity of this hit, quantized to 12 bits to fit into what
-          would otherwise be padding (hits go over the network) */
-      uint16_t opacity    : 12;
-      PackedBSDF::Data hitBSDF;
-    };
-    
 #if RTC_DEVICE_CODE
     inline __rtc_device vec3f normalizeSurfaceNormal(vec3f n)
     {
@@ -120,10 +111,7 @@ namespace BARNEY_NS {
       inline __rtc_device vec3f unpackNormal() const;
       inline __rtc_device vec3f getShadingNormal() const  { return unpackNormal(); }
       inline __rtc_device vec3f getGeometricNormal() const
-      {
-        const vec3f n = (vec3f)geometricNormal;
-        return dot(n,n) > 0.f ? normalize(n) : n;
-      }
+      { return geometricNormal; }
 
       inline __rtc_device void markAsInvalid() { tMax = -1.f; }
       inline __rtc_device bool valid() const { return tMax > 0.f; };
@@ -135,8 +123,8 @@ namespace BARNEY_NS {
       RNGSeed rngSeed;
 
       vec3f       P;
-      vec3h       shadingNormal;
-      vec3h       geometricNormal;
+      PackedNormal shadingNormal;
+      PackedNormal geometricNormal;
       struct {
         uint16_t bsdfType   : 4;
         uint16_t isInMedium : 1;
@@ -265,10 +253,7 @@ namespace BARNEY_NS {
     }
   
     inline __rtc_device vec3f MergedRay::unpackNormal() const
-    {
-      const vec3f n = (vec3f)shadingNormal;
-      return dot(n,n) > 0.f ? normalize(n) : n;
-    }
+    { return shadingNormal; }
 
     /*! the ray queue stores rays and hits separately, but the device
         programs (trace, intersection, shading) still operate on
@@ -295,22 +280,6 @@ namespace BARNEY_NS {
       return ray;
     }
 
-    /*! the hit part of a merged ray (after trace); for rays that
-        didn't hit anything tHit is the ray's (unchanged) tMax, and
-        bsdfType is INVALID */
-    inline __rtc_device Hit getHit(const MergedRay &mr)
-    {
-      Hit hit;
-      hit.tHit            = mr.tMax;
-      hit.P               = mr.P;
-      hit.shadingNormal   = mr.shadingNormal;
-      hit.geometricNormal = mr.geometricNormal;
-      hit.bsdfType        = mr.bsdfType;
-      hit.opacity         = uint16_t(mr.hitOpacity * 4095.f + .5f);
-      hit.hitBSDF         = mr.hitBSDF;
-      return hit;
-    }
-
     /*! a merged ray for the given ray, with no hit yet */
     inline __rtc_device MergedRay makeMergedRay(const Ray &ray)
     {
@@ -331,19 +300,126 @@ namespace BARNEY_NS {
       return mr;
     }
 
-    /*! a merged ray for the given ray and the (closest so far) hit
-        that was found for it */
-    inline __rtc_device MergedRay makeMergedRay(const Ray &ray, const Hit &hit)
+    // ------------------------------------------------------------------
+    // Hits
+    // ------------------------------------------------------------------
+
+    inline __rtc_device float Hits::getDistance(size_t i) const
+    { return std::bit_cast<float>(wordsOf(i)[0]); }
+
+    inline __rtc_device bool Hits::isMiss(size_t i) const
+    { return (wordsOf(i)[6] & 0xffff) == PackedBSDF::INVALID; }
+
+    inline __rtc_device void Hits::setMiss(size_t i, float tMax) const
     {
-      MergedRay mr = makeMergedRay(ray);
-      mr.tMax            = hit.tHit;
-      mr.P               = hit.P;
-      mr.shadingNormal   = hit.shadingNormal;
-      mr.geometricNormal = hit.geometricNormal;
-      mr.bsdfType        = hit.bsdfType;
-      mr.hitOpacity      = hit.opacity / 4095.f;
-      mr.hitBSDF         = hit.hitBSDF;
-      return mr;
+      uint32_t *const words = wordsOf(i);
+      words[0] = std::bit_cast<uint32_t>(tMax);
+      words[6] = PackedBSDF::INVALID;
+    }
+
+    inline __rtc_device
+    void Hits::copy(size_t i, const Hits &from, size_t j) const
+    {
+      uint32_t       *const dst = wordsOf(i);
+      const uint32_t *const src = from.wordsOf(j);
+      const int numWords = stride / sizeof(uint32_t);
+      for (int w=0;w<numWords;w++)
+        dst[w] = src[w];
+    }
+
+    inline __rtc_device
+    void Hits::store(size_t i, const MergedRay &ray) const
+    {
+      if (!ray.hadHit()) {
+        setMiss(i,ray.tMax);
+        return;
+      }
+      uint32_t *words = wordsOf(i);
+      const uint32_t *const bsdf = ray.hitBSDF.words;
+      words[0] = std::bit_cast<uint32_t>(ray.tMax);
+      words[1] = std::bit_cast<uint32_t>(ray.P.x);
+      words[2] = std::bit_cast<uint32_t>(ray.P.y);
+      words[3] = std::bit_cast<uint32_t>(ray.P.z);
+      words[4] = ray.shadingNormal.bits;
+      words[5] = ray.geometricNormal.bits;
+      words[6] = uint32_t(ray.bsdfType)
+        | (uint32_t(ray.hitOpacity * 65535.f + .5f) << 16);
+      for (int w=0;w<4;w++)
+        words[7+w] = bsdf[w];
+
+      if (features == 0) return;
+      words += numBaseWords;
+      const bool isPBR = ray.bsdfType == PackedBSDF::TYPE_PhysicallyBased;
+      /* order and offsets are those of the parts of PhysicallyBased */
+      auto storePart = [&](uint32_t feature, int ofs, int count) {
+        if (!(features & feature)) return;
+        if (isPBR)
+          for (int w=0;w<count;w++)
+            words[w] = bsdf[ofs+w];
+        words += count;
+      };
+      storePart(HIT_HAS_MAPPED_NORMAL,4,1);
+      storePart(HIT_HAS_TRANSMISSION, 5,2);
+      storePart(HIT_HAS_CLEARCOAT,    7,2);
+      storePart(HIT_HAS_SHEEN,        9,2);
+      storePart(HIT_HAS_IRIDESCENCE, 11,2);
+      storePart(HIT_HAS_EMISSION,    13,3);
+      if ((features & HIT_HAS_EMISSION)
+          && ray.bsdfType == PackedBSDF::TYPE_HGPhase)
+        for (int w=0;w<3;w++)
+          words[w-3] = bsdf[4+w];
+    }
+
+    inline __rtc_device
+    void Hits::load(size_t i, MergedRay &ray) const
+    {
+      const uint32_t *words = wordsOf(i);
+      ray.tMax       = std::bit_cast<float>(words[0]);
+      ray.bsdfType   = words[6] & 0xf;
+      ray.hitOpacity = 1.f;
+      if (!ray.hadHit())
+        return;
+
+      ray.P = vec3f(std::bit_cast<float>(words[1]),
+                    std::bit_cast<float>(words[2]),
+                    std::bit_cast<float>(words[3]));
+      ray.shadingNormal.bits   = words[4];
+      ray.geometricNormal.bits = words[5];
+      ray.hitOpacity = (words[6] >> 16) / 65535.f;
+      uint32_t *const bsdf = ray.hitBSDF.words;
+      for (int w=0;w<4;w++)
+        bsdf[w] = words[7+w];
+
+      if (ray.bsdfType == PackedBSDF::TYPE_HGPhase) {
+        const uint32_t *const emission
+          = words + stride/sizeof(uint32_t) - 3;
+        for (int w=0;w<3;w++)
+          bsdf[4+w] = (features & HIT_HAS_EMISSION) ? emission[w] : 0;
+      }
+      if (ray.bsdfType != PackedBSDF::TYPE_PhysicallyBased)
+        return;
+
+      /* anything this doesn't have has no effect if it's zero, except
+         for the normal, and for ior (which must not be) */
+      words += numBaseWords;
+      auto loadPart = [&](uint32_t feature, int ofs, int count) {
+        const bool haveIt = features & feature;
+        for (int w=0;w<count;w++)
+          bsdf[ofs+w] = haveIt ? words[w] : 0;
+        if (haveIt) words += count;
+      };
+      loadPart(HIT_HAS_MAPPED_NORMAL,4,1);
+      loadPart(HIT_HAS_TRANSMISSION, 5,2);
+      loadPart(HIT_HAS_CLEARCOAT,    7,2);
+      loadPart(HIT_HAS_SHEEN,        9,2);
+      loadPart(HIT_HAS_IRIDESCENCE, 11,2);
+      loadPart(HIT_HAS_EMISSION,    13,3);
+      if (!(features & HIT_HAS_MAPPED_NORMAL))
+        ray.hitBSDF.physicallyBased.normal = ray.shadingNormal;
+      if (!(features & HIT_HAS_CLEARCOAT))
+        ray.hitBSDF.physicallyBased.clearcoatNormal = ray.shadingNormal;
+      if (!(features & HIT_HAS_TRANSMISSION))
+        ray.hitBSDF.physicallyBased.ior = 1.5f;
     }
 
     inline __rtc_device

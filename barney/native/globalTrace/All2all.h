@@ -22,7 +22,7 @@ namespace BARNEY_NS {
           Ray *raysOnly = 0;
           /*! hits of the rays we traced (send; trace writes these
               directly), or that peers found for our rays (recv) */
-          Hit *hitsOnly = 0;
+          Hits hitsOnly;
           /*! hit IDs that go with these hits; only allocated once
               trace first gets asked for those */
           HitIDs  *hitIDs   = 0;
@@ -64,10 +64,11 @@ namespace BARNEY_NS {
       void sendAndReceiveHits(bool needHitIDs);
 
       /*! helper for sendAndReceiveHits: exchanges one kind of
-          per-ray hit data (Hit, or HitIDs), using the given
-          send/recv buffers of each PLD */
-      template<typename T>
-      void exchangeHitData(T *PLD::Buffers::*buffer);
+          per-ray hit data (hits, or hit IDs) of given size.
+          getBuffer(buffers) returns where given send or recv buffers
+          have those */
+      template<typename GetBuffer>
+      void exchangeHitData(const GetBuffer &getBuffer, size_t bytesPerHit);
 
       // step 5: reduce the hits we received to the closest ones, and
       // tell shade where to find those (and the rays they belong to)

@@ -27,7 +27,8 @@ namespace BARNEY_NS {
         dst.numRecv = count;
         device->rtc->copyAsync(dstDevice->rayQueue->emitRays,
                                src.rays,count*sizeof(Ray));
-        device->rtc->copyAsync(dst.recvHits,src.hits,count*sizeof(Hit));
+        device->rtc->copyAsync(dst.recvHits.data,src.hits.data,
+                               size_t(count)*src.hits.stride);
         if (needHitIDs)
           device->rtc->copyAsync(dst.recvHitIDs,src.hitIDs,
                                  count*sizeof(HitIDs));

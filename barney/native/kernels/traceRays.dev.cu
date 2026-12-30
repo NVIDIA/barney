@@ -69,9 +69,9 @@ namespace BARNEY_NS {
          one from this ray (and, if we're continuing a previous
          trace, from the closest hit found so far) */
       MergedRay ray
-        = lp.initHits
-        ? makeMergedRay(lp.rays[rayID])
-        : makeMergedRay(lp.rays[rayID],lp.hits[rayID]);
+        = makeMergedRay(lp.rays[rayID]);
+      if (!lp.initHits)
+        lp.hits.load(rayID,ray);
       
       if (lp.initHits && lp.hitIDs && ray.writesAuxChannels)
         lp.hitIDs[rayID] = HitIDs();
@@ -88,7 +88,7 @@ namespace BARNEY_NS {
                   /* PRD */
                   (void *)&ray);
 
-      lp.hits[rayID] = getHit(ray);
+      lp.hits.store(rayID,ray);
       /* volumes and other stochastic geometry advance the ray's
          random number seed during trace; keep that, so shading (and
          any further trace) doesn't re-use the same random numbers */
@@ -111,10 +111,10 @@ namespace BARNEY_NS {
       if (fabsf(dir.y) < 1e-6f) dir.y = 1e-6f;
       if (fabsf(dir.z) < 1e-6f) dir.z = 1e-6f;
       float t0 = 0.f;
-      float t1 = lp.initHits ? ray.tMax : lp.hits[rayID].tHit;
+      float t1 = lp.initHits ? ray.tMax : lp.hits.getDistance(rayID);
       const bool anyHit = lp.shadowAnyHit && ray.isShadowRay;
       if (anyHit && !lp.initHits
-          && lp.hits[rayID].bsdfType != PackedBSDF::INVALID)
+          && !lp.hits.isMiss(rayID))
         // already know this one is occluded
         t1 = 0.f;
       
@@ -204,7 +204,7 @@ namespace BARNEY_NS {
         ti.setCurrentHit(lp.accel,triangleHit);
         TrianglesPrograms::processHit<false>(ti,ray);
       }
-      lp.hits[rayID] = getHit(ray);
+      lp.hits.store(rayID,ray);
     }
 # endif
 #endif

@@ -16,7 +16,7 @@ namespace BARNEY_NS {
     __rtc_global
     void initHits(const rtc::ComputeInterface &ci,
                   const Ray *rays,
-                  Hit       *hits,
+                  Hits       hits,
                   HitIDs    *hitIDs,
                   int        numRays);
 
@@ -61,11 +61,11 @@ namespace BARNEY_NS {
         is no race on hits[rayID] */
     __rtc_global
     void galaxyReduceHits(const rtc::ComputeInterface &ci,
-                          Hit       *hits,
+                          Hits       hits,
                           /*! both hit IDs may be null if not required */
                           HitIDs    *hitIDs,
                           const int *rayIDs,
-                          const Hit *receivedHits,
+                          Hits       receivedHits,
                           const HitIDs *receivedHitIDs,
                           int        count)
     {
@@ -73,9 +73,8 @@ namespace BARNEY_NS {
       int tid = ci.getLaunchIndex().x;
       if (tid >= count) return;
       const int rayID = rayIDs[tid];
-      const Hit hit = receivedHits[tid];
-      if (hit.tHit < hits[rayID].tHit) {
-        hits[rayID] = hit;
+      if (receivedHits.getDistance(tid) < hits.getDistance(rayID)) {
+        hits.copy(rayID,receivedHits,tid);
         if (hitIDs)
           hitIDs[rayID] = receivedHitIDs[tid];
       }
@@ -102,11 +101,11 @@ namespace BARNEY_NS {
       SetActiveGPU forDuration(device);
       for (auto buffers : { &send, &recv }) {
         freeArray(device,buffers->raysOnly);
-        freeArray(device,buffers->hitsOnly);
+        freeHits(device,buffers->hitsOnly);
         freeArray(device,buffers->hitIDs);
       }
       freeArray(device,rays);
-      freeArray(device,hits);
+      freeHits(device,hits);
       freeArray(device,hitIDs);
       freeArray(device,rayIDs);
       freeArray(device,rankCounts);
@@ -121,11 +120,11 @@ namespace BARNEY_NS {
       const size_t N = queueSize * numRanks;
       if (!rays) {
         allocArray(device,rays,queueSize);
-        allocArray(device,hits,queueSize);
+        hits = allocHits(device,queueSize);
         allocArray(device,send.raysOnly,N);
         allocArray(device,recv.raysOnly,N);
-        allocArray(device,send.hitsOnly,N);
-        allocArray(device,recv.hitsOnly,N);
+        send.hitsOnly = allocHits(device,N);
+        recv.hitsOnly = allocHits(device,N);
         allocArray(device,rayIDs,N);
         allocArray(device,rankCounts,numRanks);
       }
@@ -252,9 +251,9 @@ namespace BARNEY_NS {
       // send hits back to the rays' owners; they come back in the
       // same rank-major layout we sent the rays in
       // ------------------------------------------------------------------
-      alltoallv(send.hitsOnly,recvCounts,packedOfs,
-                recv.hitsOnly,sendCounts,rankMajorOfs,
-                sizeof(Hit));
+      alltoallv(send.hitsOnly.data,recvCounts,packedOfs,
+                recv.hitsOnly.data,sendCounts,rankMajorOfs,
+                hits.stride);
       if (needHitIDs)
         alltoallv(send.hitIDs,recvCounts,packedOfs,
                   recv.hitIDs,sendCounts,rankMajorOfs,
@@ -271,7 +270,7 @@ namespace BARNEY_NS {
         __rtc_launch(rtc,galaxyReduceHits,divRoundUp(count,128),128,
                      hits,ourHitIDs,
                      (const int *)rayIDs+ofs,
-                     (const Hit *)recv.hitsOnly+ofs,
+                     recv.hitsOnly+ofs,
                      (const HitIDs *)(needHitIDs?recv.hitIDs+ofs:nullptr),
                      count);
       }

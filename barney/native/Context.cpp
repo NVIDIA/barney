@@ -155,6 +155,12 @@ namespace BARNEY_NS {
 
       allocRayQueues(renderers,fb);
 
+      uint32_t hitFeatures = 0;
+      for (auto world : worlds)
+        if (world)
+          hitFeatures |= world->getHitFeatures();
+      globalTraceImpl->setHitFeatures(orAcrossAllRanks(hitFeatures));
+
       /* shading only ever adds to the accum buffer */
       if (fb->accumID == 0)
         fb->clearAccumTiles();
@@ -223,6 +229,33 @@ namespace BARNEY_NS {
       if (FromEnv::logQueues) 
         printf("(mr%i) traceRaysGlobally\n",myRank());
       globalTraceImpl->traceRays(worlds,rngSeed,needHitIDs);
+    }
+
+    void GlobalTraceImpl::setHitFeatures(uint32_t features)
+    {
+      if (features == hitFeatures) return;
+      if (FromEnv::logQueues)
+        printf("#bn(%i): ## hits now have features 0x%x, %i bytes each\n",
+               context->myRank(),features,Hits::strideOf(features));
+      for (auto device : context->devices)
+        device->sync();
+      freeBuffers();
+      hitFeatures = features;
+    }
+
+    Hits GlobalTraceImpl::allocHits(Device *device, size_t count) const
+    {
+      Hits hits;
+      hits.features = hitFeatures;
+      hits.stride   = Hits::strideOf(hitFeatures);
+      hits.data     = (uint8_t *)device->rtc->allocMem(count*hits.stride);
+      return hits;
+    }
+
+    void GlobalTraceImpl::freeHits(Device *device, Hits &hits)
+    {
+      if (hits.data) device->rtc->freeMem(hits.data);
+      hits = {};
     }
 
     std::shared_ptr<World> Context::createModel(int slot)

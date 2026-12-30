@@ -56,6 +56,11 @@ namespace BARNEY_NS {
 
       bool isConstantScalar(float v) const
       { return type == VALUE && value.x == v; }
+      bool isConstantColor(vec3f v) const
+      {
+        return type == VALUE
+          && value.x == v.x && value.y == v.y && value.z == v.z;
+      }
       bool isConstantAlpha(float a) const
       { return type == VALUE && value.w == a; }
     };
@@ -104,6 +109,10 @@ namespace BARNEY_NS {
       /*! the alpha mode that packCoverage() last put into the device
           material; materials that never call it are opaque */
       mutable AlphaMode packedAlphaMode = AlphaMode::Opaque;
+
+      /*! which HitFeatures hits on this material can need, as of the
+          last getDD() */
+      uint32_t hitFeatures = 0;
 
       bool alphaModeSet = false;
       bool alphaCutoffSet = false;

@@ -21,12 +21,12 @@ namespace BARNEY_NS {
           device's execution stream. mind that there might be more
           than one device so this should best _not_ block/not wait for
           termination of this kernel. this runs after the regular
-          trace, so d_hits[] already holds the closest hit found so
+          trace, so d_hits already holds the closest hit found so
           far; a closer hit should replace it */
       virtual void run(Device *device,
                        const affine3f &instantiationXfm,
                        Ray *d_rays,
-                       Hit *d_hits,
+                       Hits d_hits,
                        int numRays) = 0;
     };
 

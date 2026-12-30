@@ -32,7 +32,7 @@ namespace BARNEY_NS {
           traced); our own rays get sent straight out of our ray
           queue */
       Ray *raysOnly[2] = { 0, 0 };
-      Hit *hitsOnly[2] = { 0, 0 };
+      Hits hitsOnly[2];
       /*! hit IDs, exchanged and reduced exactly like hitsOnly[]; only
           allocated once trace first gets asked for those */
       HitIDs  *hitIDsOnly[2] = { 0, 0 };
@@ -53,7 +53,7 @@ namespace BARNEY_NS {
 
       /*! hits, and (if needed; else null) the hit IDs that go with those */
       struct HitBuffers {
-        Hit    *hits;
+        Hits    hits;
         HitIDs *hitIDs;
       };
 
@@ -102,12 +102,13 @@ namespace BARNEY_NS {
                                HitBuffers     &hits,
                                HitBuffers     &other);
 
-      /*! exchange one kind of per-ray hit data (Hit, or HitIDs)
-          between the stages, with all ranks sending all their hits */
-      template<typename T>
-      void exchangeHits_crossNodes(T *dst, const T *src);
-      template<typename T>
-      void exchangeHits_intraNode(T *dst, const T *src);
+      /*! exchange one kind of per-ray hit data (hits, or hit IDs) of
+          given size between the stages, with all ranks sending all
+          their hits */
+      void exchangeHits_crossNodes(void *dst, const void *src,
+                                   size_t bytesPerHit);
+      void exchangeHits_intraNode(void *dst, const void *src,
+                                  size_t bytesPerHit);
     
       void reduceHits_intraNode(const HitBuffers &buffers);
       void reduceHits_crossNodes(const HitBuffers &buffers);

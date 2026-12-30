@@ -96,8 +96,8 @@ namespace BARNEY_NS {
         SetActiveGPU forDuration(device);
         auto pld = getPLD(device);
         freeArray(device,pld->rays);
-        freeArray(device,pld->hits);
-        freeArray(device,pld->recvHits);
+        freeHits(device,pld->hits);
+        freeHits(device,pld->recvHits);
         freeArray(device,pld->hitIDs);
         freeArray(device,pld->recvHitIDs);
       }
@@ -112,9 +112,9 @@ namespace BARNEY_NS {
         const int size = device->rayQueue->size;
         if (!pld->rays) {
           allocArray(device,pld->rays,size);
-          allocArray(device,pld->hits,size);
+          pld->hits = allocHits(device,size);
           if (haveToForward)
-            allocArray(device,pld->recvHits,size);
+            pld->recvHits = allocHits(device,size);
         }
         if (needHitIDs && !pld->hitIDs) {
           allocArray(device,pld->hitIDs,size);

@@ -138,7 +138,7 @@ namespace BARNEY_NS {
       vec4f iridescenceThickness
         = this->iridescenceThickness.eval(hitData,samplers,dbg);
 
-      packedBSDF::PhysicallyBased bsdf;
+      packedBSDF::PhysicallyBasedParameters bsdf;
       bsdf.setDefaults();
       {
         const vec3f bc = (const vec3f&)baseColor;
@@ -175,7 +175,7 @@ namespace BARNEY_NS {
       // Clamp away degenerate ior <= 0, which would make eta = 1/ior infinite
       // and poison computeDielectricF0 with NaNs.
       bsdf.ior = fmaxf(ior.x, 1e-3f);
-      bsdf.emissive = rtc::float3(emission.x,emission.y,emission.z);
+      bsdf.emissive = vec3f(emission.x,emission.y,emission.z);
       bsdf.occlusion = occlusion.x;
       bsdf.specular = specular.x;
       bsdf.specularColor
@@ -193,7 +193,7 @@ namespace BARNEY_NS {
       bsdf.iridescenceIor = iridescenceIor.x;
       bsdf.iridescenceThickness = iridescenceThickness.x;
       
-      return bsdf;
+      return packedBSDF::PhysicallyBased(bsdf);
     }
 
     inline __rtc_device

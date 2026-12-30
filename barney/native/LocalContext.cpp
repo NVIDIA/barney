@@ -77,6 +77,11 @@ namespace BARNEY_NS {
       return value;
     }
 
+    uint32_t LocalContext::orAcrossAllRanks(uint32_t value)
+    {
+      return value;
+    }
+
     void LocalContext::render(const std::vector<Renderer *> &renderers,
                               const std::vector<World *> &worlds,
                               Camera      *camera,

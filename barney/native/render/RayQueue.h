@@ -71,7 +71,7 @@ namespace BARNEY_NS {
       struct DD {
         /*! rays to be shaded; read only */
         const Ray       *rays;
-        const Hit       *hits;
+        Hits             hits;
         /*! may be null if no ray in this wave needs them */
         const HitIDs    *hitIDs;
         const PathState *states;
@@ -125,7 +125,7 @@ namespace BARNEY_NS {
           not ours, but point to wherever the global trace has them */
       struct {
         const Ray    *rays   = nullptr;
-        const Hit    *hits   = nullptr;
+        Hits          hits;
         const HitIDs *hitIDs = nullptr;
       } traced;
       PathState *tracedStates = nullptr;

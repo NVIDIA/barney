@@ -39,12 +39,12 @@ namespace BARNEY_NS {
       /*! our own rays, and the closest hits (and, only if required, hit
           IDs) found for those */
       Ray    *rays   = 0;
-      Hit    *hits   = 0;
+      Hits    hits;
       HitIDs *hitIDs = 0;
 
       struct Buffers {
         Ray    *raysOnly = 0;
-        Hit    *hitsOnly = 0;
+        Hits    hitsOnly;
         HitIDs *hitIDs   = 0;
       };
       /*! send.raysOnly, and recv.hitsOnly/recv.hitIDs are

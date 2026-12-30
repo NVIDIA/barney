@@ -182,6 +182,11 @@ namespace BARNEY_NS {
       return workers.allReduceMax(value);
     }
 
+    uint32_t MPIContext::orAcrossAllRanks(uint32_t value)
+    {
+      return workers.allReduceOr(value);
+    }
+
   
     void MPIContext::render(const std::vector<Renderer *> &renderers,
                             const std::vector<World *> &worlds,

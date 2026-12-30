@@ -115,13 +115,13 @@ namespace BARNEY_NS {
         allRequests.push_back(recvReq);
         workers.recv(recvWorkerRank,
                      ourLocal,
-                     pld.recvHits,
-                     numIncoming[device->localRank()],
+                     pld.recvHits.data,
+                     numIncoming[device->localRank()]*pld.recvHits.stride,
                      recvReq);
         workers.send(sendWorkerRank,
                      sendWorkerLocal,
-                     pld.hits,
-                     numOutgoing[device->localRank()],
+                     pld.hits.data,
+                     numOutgoing[device->localRank()]*pld.hits.stride,
                      sendReq);
         allRequests.push_back(sendReq);
         allRequests.push_back(recvReq);

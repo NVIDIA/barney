@@ -80,6 +80,13 @@ namespace BARNEY_NS {
       return result;
     }
     
+    uint32_t Comm::allReduceOr(uint32_t value) const
+    {
+      uint32_t result;
+      BN_MPI_CALL(Allreduce(&value,&result,1,MPI_UINT32_T,MPI_BOR,comm));
+      return result;
+    }
+
     float Comm::allReduceMax(float value) const
     {
       float result;

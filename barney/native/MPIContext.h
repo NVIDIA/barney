@@ -47,6 +47,9 @@ namespace BARNEY_NS {
       /*! max of given value across all (worker) ranks */
       int maxAcrossAllRanks(int value) override;
 
+      /*! bitwise 'or' of given value across all (worker) ranks */
+      uint32_t orAcrossAllRanks(uint32_t value) override;
+
       int myRank() override { return world.rank; }
       int mySize() override { return world.size; }
     

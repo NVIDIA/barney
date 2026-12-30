@@ -32,8 +32,8 @@ namespace BARNEY_NS {
       /* shading still operates on merged rays; build one from this
          ray and the hit that trace found for it */
       MergedRay ray
-        = makeMergedRay(rayQueue.rays[tid],
-                        rayQueue.hits[tid]);
+        = makeMergedRay(rayQueue.rays[tid]);
+      rayQueue.hits.load(tid,ray);
       PathState state  = rayQueue.states[tid];
       const int  generation        = state.generation;
       const bool hadHit            = ray.hadHit();

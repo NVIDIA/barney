@@ -12,11 +12,11 @@ namespace BARNEY_NS {
     /*! the IDs of whatever a ray has hit, for those rays that write
       the frame buffer's ID and/or motion channels (see
       MergedRay::writesAuxChannels). These always describe the same
-      surface or volume as the ray's Hit; in particular, that hit's
+      surface or volume as the ray's hit; in particular, that hit's
       distance is also what decides which one is closest if a ray got
       traced on multiple devices.
 
-      This is kept separate from Hit because it is rarely needed: it
+      This is kept separate from Hits because it is rarely needed: it
       only gets written (and sent over the network) in waves where any
       ray, on any rank, needs it. All other rays in such waves have
       undefined hit IDs. */
