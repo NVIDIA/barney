@@ -19,7 +19,7 @@ namespace BARNEY_NS {
 
     /*! how many semi-transparent surfaces a 'straight visibility' path
         can pass through with proper blending; after that (and for all
-        other rays) transparency is handled by stochastically accepting
+        other rays, and all but the first sample of a pixel) transparency is handled by stochastically accepting
         or rejecting hits. 0 means all transparency is stochastic. */
     constexpr int maxTransparencySteps = BARNEY_MAX_TRANSPARENCY_STEPS;
 
@@ -137,8 +137,9 @@ namespace BARNEY_NS {
         uint16_t isStraight : 1;
         /*! semi-transparent surfaces should report their hits, with
             opacity, rather than stochastically accept/reject them. Only
-            ever set on straight rays, and only for the first
-            maxTransparencySteps generations of a path */
+            ever set on straight rays of a pixel's first sample, and
+            only for the first maxTransparencySteps generations of a
+            path */
         uint16_t canReportTransparency : 1;
         /*! this ray started right behind a transparent surface */
         uint16_t isTransparencyRay : 1;

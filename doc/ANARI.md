@@ -50,13 +50,15 @@ How a surface's `opacity` (and color alpha) gets used depends on
   shaded weighted by its opacity, and a second ray continues behind it
   with the remaining weight. This is done for the first
   `BARNEY_MAX_TRANSPARENCY_STEPS` transparent surfaces along a path;
-  that is a cmake option, and defaults to 2. After that, and for all
-  shadow and bounce rays, hits get stochastically accepted or rejected
-  with a probability of `opacity`. Setting that option to 0 makes all
-  `blend` transparency stochastic.
+  that is a cmake option, and defaults to 1. It also only applies to
+  the first sample of each pixel, where it makes the biggest difference;
+  after that, rendering more samples reduces noise faster than blending
+  does. In all other cases (and for all shadow and bounce rays) hits get
+  stochastically accepted or rejected with a probability of `opacity`.
+  Setting that option to 0 makes all `blend` transparency stochastic.
 
 Each such step can create additional paths, so larger values mean that
-fewer primary rays can be in flight at the same time; see
+fewer of those first samples' primary rays can be in flight at the same time; see
 `BARNEY_MAX_RAY_QUEUE_SIZE` below.
 
 Exceptions: `isosurface` geometries with `blend` are always stochastic;

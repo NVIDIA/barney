@@ -185,7 +185,13 @@ namespace BARNEY_NS {
       ray.isShadowRay = false;
       ray.isInMedium  = false;
       ray.isStraight            = true;
-      ray.canReportTransparency = (maxTransparencySteps > 0);
+      /* blending traces two paths, which only pays off for the first
+         sample: that way even a single sample per pixel shows clean
+         transparency (and alpha channel, which only that sample
+         writes), while later ones average out faster by tracing more
+         samples instead. */
+      ray.canReportTransparency
+        = (maxTransparencySteps > 0) && state.isFirstSample;
       ray.isTransparencyRay     = false;
       ray.writesAuxChannels     = (accumID == 0);
       ray.tMax        = 1e30f;
@@ -298,7 +304,8 @@ namespace BARNEY_NS {
           = raysPerSample * renderers[0]->pathsPerPixel;
         const int numNew
           = (int)std::min(raysInFrame-numDone,
-                          (size_t)rayQueue->numPrimaryRaysWeCanAdd());
+                          (size_t)rayQueue->numPrimaryRaysWeCanAdd
+                          (fb->accumID == 0));
         if (FromEnv::logQueues)
           printf("#bn(%i): ## ray queue: adding %i primary rays to %i active\n",
                  device->globalRank(),numNew,rayQueue->numActive);

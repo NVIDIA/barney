@@ -103,8 +103,10 @@ namespace BARNEY_NS {
       void finishEmit();
 
       /*! how many new primary rays can be added to the emit queue
-          without any risk of ever overflowing */
-      int numPrimaryRaysWeCanAdd() const;
+          without any risk of ever overflowing. canBlend says whether
+          any of those may be for a pixel's first sample, the only one
+          that can turn into more than one path */
+      int numPrimaryRaysWeCanAdd(bool canBlend) const;
 
       // ------------------------------------------------------------------
       // the emit queue: where ray gen and shade write to, and where

@@ -77,11 +77,12 @@ namespace BARNEY_NS {
                device->globalRank(),numActive,sumWeights);
     }
 
-    int RayQueue::numPrimaryRaysWeCanAdd() const
+    int RayQueue::numPrimaryRaysWeCanAdd(bool canBlend) const
     {
       return std::min(size-numActive,
                       (size-sumWeights)
-                      / weightOfStraightRay(maxTransparencySteps));
+                      / weightOfStraightRay(canBlend
+                                            ? maxTransparencySteps : 0));
     }
     
   }
