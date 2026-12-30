@@ -13,7 +13,6 @@ namespace BARNEY_NS {
     }
     
     bool FromEnv::logQueues     = false;
-    bool FromEnv::skipDenoising = false;
     bool FromEnv::logConfig     = false;
     bool FromEnv::logBackend    = false;
     bool FromEnv::logTopo       = false;
@@ -60,8 +59,6 @@ namespace BARNEY_NS {
       
         if (key == "LOG_QUEUES" || key == "log_queues")
           logQueues = true;
-        else if (key == "SKIP_DENOISING")
-          skipDenoising = true;
         else if (key == "LOG_CONFIG" || key == "log_config")
           logConfig = true;
         else if (key == "LOG_BACKEND")

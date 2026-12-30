@@ -6,7 +6,6 @@
 #include "native/common/math.h"
 #include "native/common/Data.h"
 #include "native/fb/FrameBuffer.h"
-#include "native/FromEnv.h"
 // #if BARNEY_HAVE_OIDN
 // # include <OpenImageDenoise/oidn.h>
 // #endif
@@ -19,11 +18,6 @@ namespace BARNEY_NS {
       : Object(context->devices[0]),
         isOwner(isOwner)
     {
-      if (FromEnv::explicitlyDisabled("denoise")) {
-        if (context->myRank() == 0)
-          std::cout << "#bn: denoising explicitly disabled in env-config." << std::endl;
-        enableDenoising = false;
-      }
       tiledFBs.resize(context->devices.size());
       for (auto device : context->devices) {
         tiledFBs[device->deviceIdx]
