@@ -45,6 +45,37 @@ namespace BARNEY_NS {
       const bool logTopo;
       const bool logQueues;
       const bool opt_mpi;
+      /*! whether to use exchangeWinningHits() for the cross-node stage
+          (BARNEY_CONFIG=distances-first=off disables this), and for the
+          intra-node one (distances-first-intra=on enables it) */
+      const bool distancesFirst_crossNodes;
+      const bool distancesFirst_intraNode;
+
+      /*! hits, and (if needed; else null) the hit IDs that go with those */
+      struct HitBuffers {
+        Hit    *hits;
+        HitIDs *hitIDs;
+      };
+
+      /*! a group of ranks that have all traced the same rays, namely, all
+          rays of rank[0], followed by all rays of rank[1], etc */
+      struct HitGroup {
+        void add(int rank, int rayCount)
+        {
+          this->rank.push_back(rank);
+          this->rayOfs.push_back(numRays);
+          this->rayCount.push_back(rayCount);
+          numRays += rayCount;
+        }
+        int size() const { return (int)rank.size(); }
+
+        /*! the communicator that rank[] refers to */
+        Comm *comm = nullptr;
+        /*! which one of the group's ranks we are */
+        int self = -1;
+        std::vector<int> rank, rayOfs, rayCount;
+        int numRays = 0;
+      };
 
       TwoStage(MPIContext *context);
       ~TwoStage() override;
@@ -57,16 +88,27 @@ namespace BARNEY_NS {
       void copyOwnShare(T *dst, const T *src, int count);
       void sendAndReceiveRays_crossNodes();
       void sendAndReceiveRays_intraNode();
+      HitGroup getIntraNodeGroup();
+      HitGroup getCrossNodesGroup();
+      static bool canUseDistancesFirst(const HitGroup &group);
+      /*! exchange and reduce hits within the given group, but have
+          ranks first only send the distances of their hits, and then
+          only the closest hits themselves. On return, 'hits' points to
+          the closest hits of our own rays (within the same buffer);
+          'other' gets used for temporary data. */
+      void exchangeWinningHits(const HitGroup &group,
+                               HitBuffers     &hits,
+                               HitBuffers     &other);
+
       /*! exchange one kind of per-ray hit data (Hit, or HitIDs)
-          between the stages; buffers [0] and [1] are used the same
-          way as hitsOnly[0] and hitsOnly[1] */
+          between the stages, with all ranks sending all their hits */
       template<typename T>
-      void exchangeHits_crossNodes(T *const buffers[2]);
+      void exchangeHits_crossNodes(T *dst, const T *src);
       template<typename T>
-      void exchangeHits_intraNode(T *const buffers[2]);
+      void exchangeHits_intraNode(T *dst, const T *src);
     
-      void reduceHits_intraNode(bool needHitIDs);
-      void reduceHits_crossNodes(bool needHitIDs);
+      void reduceHits_intraNode(const HitBuffers &buffers);
+      void reduceHits_crossNodes(const HitBuffers &buffers);
 
       int rankOf(int hostIdx, int gpuIdx)
       { return _rankOf[hostIdx*gpusPerHost+gpuIdx]; }
