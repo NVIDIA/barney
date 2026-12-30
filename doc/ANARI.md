@@ -80,10 +80,9 @@ an equal share. Smaller values reduce memory usage and MPI message sizes,
 but require more waves per frame.
 
 How much memory that takes depends on how rays get traced across GPUs:
-with the default method (cycling) each GPU only needs buffers for its own
-share of the rays, but with `BARNEY_CONFIG=all2all=1` or `two-stage=1` it
-needs buffers for the rays of all GPUs. With many GPUs that have little
-memory each, cycling therefore needs by far the least.
+with cycling each GPU only needs buffers for its own share of the rays,
+but with two-stage and all2all it needs buffers for the rays of all GPUs.
+If GPU memory is tight, cycling therefore needs by far the least.
 
 ## Using Multiple GPUs with MPI
 
@@ -94,6 +93,13 @@ allocating a few bytes of GPU memory. Open MPI (at least up to 5.0.10)
 otherwise silently disables direct GPU-to-GPU transfers between ranks on
 the same node, and copies everything through host memory, which is several
 times slower. Barney cannot fix this once MPI is initialized.
+
+Barney picks the method for tracing rays across GPUs by itself: two-stage
+if there is exactly one GPU per rank, all ranks together hold one copy of
+the scene, and all nodes have the same number of GPUs; and cycling in all
+other cases. To use a specific one, set the `BARNEY_CONFIG` environment
+variable to `cycling=1`, `two-stage=1`, or `all2all=1` (on all ranks). The
+latter two fail if they do not support the given configuration.
 
 ## Depth and ID Channels
 

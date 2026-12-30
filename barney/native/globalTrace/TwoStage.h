@@ -45,9 +45,10 @@ namespace BARNEY_NS {
       const bool logTopo;
       const bool logQueues;
       const bool opt_mpi;
-      /*! whether to use exchangeWinningHits() for the cross-node stage
-          (BARNEY_CONFIG=distances-first=off disables this), and for the
-          intra-node one (distances-first-intra=on enables it) */
+      /*! whether to use exchangeWinningHits() for the cross-node stage,
+          and for the intra-node one. Both are on by default;
+          BARNEY_CONFIG=distances-first=off disables both, and
+          distances-first-intra=off only the intra-node one */
       const bool distancesFirst_crossNodes;
       const bool distancesFirst_intraNode;
 
@@ -76,6 +77,13 @@ namespace BARNEY_NS {
         std::vector<int> rank, rayOfs, rayCount;
         int numRays = 0;
       };
+
+      /*! whether two-stage can be used at all: it needs exactly one
+          GPU per rank, all ranks together to hold exactly one copy of
+          the scene, and the same number of GPUs on each node. Only
+          depends on data that all ranks have, so that all ranks get
+          the same answer */
+      static bool supports(const WorkerTopo &topo, int numRanks);
 
       TwoStage(MPIContext *context);
       ~TwoStage() override;

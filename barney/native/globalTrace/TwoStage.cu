@@ -4,6 +4,8 @@
 
 #include "barney/native/MPIContext.h"
 #include "barney/native/globalTrace/TwoStage.h"
+#include <map>
+#include <set>
 #include "barney/native/DeviceGroup.h"
 #include "barney/native/render/RayQueue.h"
 #include "barney/native/FromEnv.h"
@@ -167,6 +169,28 @@ namespace BARNEY_NS {
 #endif
     }
     
+    bool TwoStage::supports(const WorkerTopo &topo, int numRanks)
+    {
+      const int numDevices = (int)topo.allDevices.size();
+      if (numDevices != numRanks)
+        return false;
+      // more than one copy of the scene, or ranks that do not have any data
+      if (topo.islands.size() != 1 || topo.islandSize() != numDevices)
+        return false;
+      std::set<int> ranks;
+      std::map<size_t,int> gpuCountInHost;
+      for (auto &dev : topo.allDevices) {
+        ranks.insert(dev.worldRank);
+        gpuCountInHost[dev.hostNameHash]++;
+      }
+      if ((int)ranks.size() != numRanks)
+        return false;
+      for (auto &count : gpuCountInHost)
+        if (count.second != gpuCountInHost.begin()->second)
+          return false;
+      return true;
+    }
+
     TwoStage::TwoStage(MPIContext *context)
       : GlobalTraceImpl(context),
         context(context),
@@ -178,7 +202,8 @@ namespace BARNEY_NS {
         distancesFirst_crossNodes
         (!FromEnv::explicitlyDisabled("distances-first")),
         distancesFirst_intraNode
-        (FromEnv::enabled("distances-first-intra"))
+        (!FromEnv::explicitlyDisabled("distances-first") &&
+         !FromEnv::explicitlyDisabled("distances-first-intra"))
     {
       prof_rank = world.rank;
 #if TWO_STAGE_PROFILE

@@ -77,20 +77,35 @@ namespace BARNEY_NS {
       // do this before anything else gets to send any device data
       testDeviceMemoryMPI();
       
+      /* which method to use for tracing rays across all GPUs: whichever
+         one BARNEY_CONFIG explicitly asks for; else two-stage where
+         that is supported (it is the fastest one if there is more than
+         one GPU), and cycling everywhere else */
+      const char *method = nullptr;
       if (FromEnv::enabled("two-stage") || FromEnv::enabled("two_stage")) {
-        std::cout << "ENABLING TwoStage!" << std::endl;
+        method = "two-stage";
         globalTraceImpl = new TwoStage(this);
       } else if (FromEnv::enabled("all2all")) {
-        std::cout << "ENABLING ALL2ALL!" << std::endl;
+        method = "all2all";
         globalTraceImpl = new MPIAll2all(this);
-      } else {
+      } else if (FromEnv::enabled("cycling")) {
+        method = "cycling";
+        globalTraceImpl = new RQSMPI(this);
 #if BARNEY_GALAXY
-        std::cout << "ENABLING Galaxy!" << std::endl;
+      } else {
+        method = "galaxy";
         globalTraceImpl = new Galaxy(this);
 #else
+      } else if (world.size > 1 && TwoStage::supports(*topo,world.size)) {
+        method = "two-stage (default)";
+        globalTraceImpl = new TwoStage(this);
+      } else {
+        method = "cycling (default)";
         globalTraceImpl = new RQSMPI(this);
 #endif
       }
+      if (world.rank == 0)
+        std::cout << "#bn.mpi: global trace method: " << method << std::endl;
     }
   
     void MPIContext::testDeviceMemoryMPI()
