@@ -5,6 +5,7 @@
 #include "native/Context.h"
 #include "native/DeviceGroup.h"
 #include "native/fb/FrameBuffer.h"
+#include "native/fb/TiledFB.h"
 // #include "native/GlobalModel.h"
 #include "native/render/RayQueue.h"
 #include "native/render/Sampler.h"
@@ -152,7 +153,7 @@ namespace BARNEY_NS {
 
       activeCutPlane = renderers[0]->cutPlane;
 
-      allocRayQueues();
+      allocRayQueues(renderers,fb);
 
       /* shading only ever adds to the accum buffer */
       if (fb->accumID == 0)
@@ -234,20 +235,54 @@ namespace BARNEY_NS {
       return std::make_shared<Renderer>(devices[slot]);
     }
 
-    void Context::allocRayQueues()
+    void Context::allocRayQueues(const std::vector<Renderer *> &renderers,
+                                 FrameBuffer *fb)
     {
-      const int queueSize = BARNEY_MAX_RAY_QUEUE_SIZE / topo->islandSize();
+      const int maxSize = BARNEY_MAX_RAY_QUEUE_SIZE / topo->islandSize();
       const int weightOfPrimaryRay
         = RayQueue::weightOfStraightRay(maxTransparencySteps);
-      if (queueSize < weightOfPrimaryRay)
+      if (maxSize < weightOfPrimaryRay)
         throw std::runtime_error
           ("BARNEY_MAX_RAY_QUEUE_SIZE ("
            +std::to_string(BARNEY_MAX_RAY_QUEUE_SIZE)
            +") is too small for "+std::to_string(topo->islandSize())
            +" devices per island; need at least "
            +std::to_string(weightOfPrimaryRay)+" per device");
+
+      /* with this size all of a frame's primary rays fit into the first
+         wave, so anything larger would never get used */
+      int requiredSize = weightOfPrimaryRay;
+      for (auto device : devices) {
+        const size_t primaryRays
+          = size_t(fb->getFor(device)->numActiveTilesThisGPU)
+          * pixelsPerTile
+          * renderers[0]->pathsPerPixel;
+        requiredSize
+          = (int)std::max((size_t)requiredSize,
+                          std::min(primaryRays*weightOfPrimaryRay,
+                                   (size_t)maxSize));
+      }
+      /* devices receive each other's rays, so all queues must have the
+         same size */
+      requiredSize = maxAcrossAllRanks(requiredSize);
+      const int currentSize = devices[0]->rayQueue->size;
+      if (requiredSize <= currentSize)
+        return;
+
+      /* leave some room, to not do this in every frame while a user
+         makes a window larger */
+      const int newSize
+        = (int)std::min((size_t)maxSize,
+                        std::max((size_t)requiredSize,
+                                 size_t(currentSize)*3/2));
+      if (FromEnv::logQueues)
+        printf("#bn(%i): ## ray queue: growing from %i to %i rays (max %i)\n",
+               myRank(),currentSize,newSize,maxSize);
       for (auto device : devices)
-        device->rayQueue->alloc(queueSize);
+        device->sync();
+      globalTraceImpl->freeBuffers();
+      for (auto device : devices)
+        device->rayQueue->alloc(newSize);
     }
 
     // int Context::contextSize() const

@@ -216,8 +216,11 @@ namespace BARNEY_NS {
                           Camera      *camera,
                           FrameBuffer *fb) = 0;
 
-      /*! allocate every device's share of the maximum queue size */
-      void allocRayQueues();
+      /*! make sure that every device's ray queue is large enough for
+          the given frame; or, if that is less, this device's share of
+          BARNEY_MAX_RAY_QUEUE_SIZE. Queues only ever grow. */
+      void allocRayQueues(const std::vector<Renderer *> &renderers,
+                          FrameBuffer *fb);
 
       /*! max of given value across all (worker) ranks */
       virtual int maxAcrossAllRanks(int value) = 0;
@@ -295,7 +298,9 @@ namespace BARNEY_NS {
       virtual void traceRays(const std::vector<World *> &worlds,
                              uint32_t rngSeed,
                              bool needHitIDs) = 0;
-      // virtual int maxRaysWeCanHandle() = 0;
+      /*! free all buffers whose size depends on that of the ray queues;
+          called before those get resized */
+      virtual void freeBuffers() = 0;
     
       Context *const context;
     };

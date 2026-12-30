@@ -41,10 +41,11 @@ namespace BARNEY_NS {
         hits. By then the emit queue has to be available for shade to
         write new rays into.
 
-        Queues have a fixed size: BARNEY_MAX_RAY_QUEUE_SIZE is the
-        maximum number of rays for an entire island, because in all2all
-        every device has to receive the rays from all devices in its
-        island; every device gets the same share of that. 
+        Queues never grow within a frame, see Context::allocRayQueues().
+        BARNEY_MAX_RAY_QUEUE_SIZE is the maximum number of rays for an
+        entire island, because in all2all every device has to receive
+        the rays from all devices in its island; every device gets the
+        same share of that.
 
         To make sure that queues cannot overflow, every ray has a
         weight that says how many rays its path can turn into at any

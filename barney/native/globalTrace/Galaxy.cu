@@ -94,6 +94,11 @@ namespace BARNEY_NS {
 
     Galaxy::~Galaxy()
     {
+      freeBuffers();
+    }
+
+    void Galaxy::freeBuffers()
+    {
       SetActiveGPU forDuration(device);
       for (auto buffers : { &send, &recv }) {
         freeArray(device,buffers->raysOnly);

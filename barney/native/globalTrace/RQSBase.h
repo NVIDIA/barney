@@ -43,6 +43,8 @@ namespace BARNEY_NS {
       RQSBase(Context *context);
       ~RQSBase() override;
 
+      void freeBuffers() override;
+
       void traceRays(const std::vector<World *> &worlds,
                      uint32_t rngSeed,
                      bool needHitIDs) override;

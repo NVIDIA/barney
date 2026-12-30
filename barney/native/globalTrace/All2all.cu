@@ -71,6 +71,11 @@ namespace BARNEY_NS {
 
     MPIAll2all::~MPIAll2all()
     {
+      freeBuffers();
+    }
+
+    void MPIAll2all::freeBuffers()
+    {
       for (auto device : context->devices) {
         SetActiveGPU forDuration(device);
         PLD *pld = getPLD(device);

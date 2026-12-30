@@ -64,17 +64,24 @@ Exceptions: `isosurface` geometries with `blend` are always stochastic;
 
 ## Ray Queue Size
 
-Barney renders in waves of rays, using ray queues of a fixed size; that
-size does not depend on the frame's resolution or number of samples. In
-every wave, secondary rays go first, and as many new primary rays get
-added as is possible without any risk of later waves overflowing the
-queue. Different samples of the same pixel can be part of the same wave.
+Barney renders in waves of rays, using ray queues. In every wave,
+secondary rays go first, and as many new primary rays get added as is
+possible without any risk of later waves overflowing the queue.
+Different samples of the same pixel can be part of the same wave.
 
-The size can be set with the `BARNEY_MAX_RAY_QUEUE_SIZE` cmake option
-(default: 4194304 rays). This is the total for all GPUs that together
-hold one copy of the scene, each of which gets an equal share. Smaller
-values reduce memory usage and MPI message sizes, but require more waves
-per frame.
+Queues start with the size that the first frame needs, and grow if later
+frames have more pixels or samples, but only up to a maximum that gets
+set with the `BARNEY_MAX_RAY_QUEUE_SIZE` cmake option (default: 4194304
+rays). Larger frames simply need more waves. This maximum is the total
+for all GPUs that together hold one copy of the scene, each of which gets
+an equal share. Smaller values reduce memory usage and MPI message sizes,
+but require more waves per frame.
+
+How much memory that takes depends on how rays get traced across GPUs:
+with the default method (cycling) each GPU only needs buffers for its own
+share of the rays, but with `BARNEY_CONFIG=all2all=1` or `two-stage=1` it
+needs buffers for the rays of all GPUs. With many GPUs that have little
+memory each, cycling therefore needs by far the least.
 
 ## Using Multiple GPUs with MPI
 

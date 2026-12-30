@@ -256,6 +256,11 @@ namespace BARNEY_NS {
 
     TwoStage::~TwoStage()
     {
+      freeBuffers();
+    }
+
+    void TwoStage::freeBuffers()
+    {
       SetActiveGPU forDuration(device);
       for (int i=0;i<2;i++) {
         freeArray(device,raysOnly[i]);

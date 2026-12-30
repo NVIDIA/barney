@@ -32,11 +32,13 @@ if (NOT BARNEY_MAX_TRANSPARENCY_STEPS MATCHES "^[0-9]+$")
   message(FATAL_ERROR "BARNEY_MAX_TRANSPARENCY_STEPS must be a non-negative integer")
 endif()
 
-# size of the ray queues, in rays; this is the total for all GPUs that
-# share the same island (ie, that together have one full copy of the
-# scene), each of which gets an equal share. New primary rays get added in
-# every wave, as far as that is possible without this ever overflowing:
-# smaller values need less memory (and smaller messages), but more waves.
+# max size of the ray queues, in rays; this is the total for all GPUs
+# that share the same island (ie, that together have one full copy of the
+# scene), each of which gets an equal share. Queues start with what the
+# first frame needs, and grow up to this size if later ones need more.
+# New primary rays get added in every wave, as far as that is possible
+# without this ever overflowing: smaller values need less memory (and
+# smaller messages), but more waves.
 set(BARNEY_MAX_RAY_QUEUE_SIZE 4194304 CACHE STRING
   "Max number of rays in flight, for all GPUs in an island combined")
 if (NOT BARNEY_MAX_RAY_QUEUE_SIZE MATCHES "^[1-9][0-9]*$")

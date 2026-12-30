@@ -87,6 +87,11 @@ namespace BARNEY_NS {
 
     RQSBase::~RQSBase()
     {
+      freeBuffers();
+    }
+
+    void RQSBase::freeBuffers()
+    {
       for (auto device : context->devices) {
         SetActiveGPU forDuration(device);
         auto pld = getPLD(device);
