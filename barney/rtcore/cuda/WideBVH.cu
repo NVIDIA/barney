@@ -203,9 +203,14 @@ namespace BARNEY_NS {
       BARNEY_CUDA_CALL(Malloc((void**)&parent,numNodes*sizeof(*parent)));
       BARNEY_CUDA_CALL(Malloc((void**)&arrived,numNodes*sizeof(*arrived)));
       BARNEY_CUDA_CALL(Malloc((void**)&d_err,sizeof(int)));
-      BARNEY_CUDA_CALL(Memset(parent,0xff,numNodes*sizeof(*parent)));
-      BARNEY_CUDA_CALL(Memset(arrived,0,numNodes*sizeof(*arrived)));
-      BARNEY_CUDA_CALL(Memset(d_err,0,sizeof(int)));
+      /* these have to go into the same (non-blocking) stream as the
+         kernels: a plain cudaMemset() is asynchronous, too, and could
+         otherwise run after them */
+      BARNEY_CUDA_CALL(MemsetAsync(parent,0xff,numNodes*sizeof(*parent),
+                                   device->stream));
+      BARNEY_CUDA_CALL(MemsetAsync(arrived,0,numNodes*sizeof(*arrived),
+                                   device->stream));
+      BARNEY_CUDA_CALL(MemsetAsync(d_err,0,sizeof(int),device->stream));
       k_wideParents<<<numBlocks,128,0,device->stream>>>
         (bin,numNodes,parent);
       k_wideDP<<<numBlocks,128,0,device->stream>>>
@@ -230,14 +235,14 @@ namespace BARNEY_NS {
       BARNEY_CUDA_CALL(Malloc((void**)&roots[0],numNodes*sizeof(int)));
       BARNEY_CUDA_CALL(Malloc((void**)&roots[1],numNodes*sizeof(int)));
       BARNEY_CUDA_CALL(Malloc((void**)&d_nOut,sizeof(int)));
-      BARNEY_CUDA_CALL(Memset(roots[0],0,sizeof(int)));
+      BARNEY_CUDA_CALL(MemsetAsync(roots[0],0,sizeof(int),device->stream));
       std::vector<std::pair<WideNode4*,int>> levels;
       int n = 1, cur = 0;
       uint32_t base = 0;
       while (n > 0) {
         WideNode4 *level = 0;
         BARNEY_CUDA_CALL(Malloc((void**)&level,n*sizeof(*level)));
-        BARNEY_CUDA_CALL(Memset(d_nOut,0,sizeof(int)));
+        BARNEY_CUDA_CALL(MemsetAsync(d_nOut,0,sizeof(int),device->stream));
         k_wideEmitLevel<<<divRoundUp(n,128),128,0,device->stream>>>
           (bin,dp,level,roots[cur],n,roots[1-cur],d_nOut,base+n,base == 0);
         int nNext = 0;
