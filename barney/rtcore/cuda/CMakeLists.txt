@@ -10,6 +10,7 @@ set(rtc_sources
   TraceKernel.cpp
   Device.cu
   Group.cu
+  WideBVH.cu
 )
 
 rtc_configure_source(${rtc_sources})

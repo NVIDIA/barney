@@ -97,6 +97,12 @@ namespace BARNEY_NS {
       void writeAuxChannel(void *stagingArea,
                            BNFrameBufferChannel channel) override;
 
+      /*! gather one kind of per-tile data from all GPUs (and ranks)
+        into the given array on the owner */
+      template<typename T, typename GetLocalTiles>
+      void gatherTilesOnOwner(T *tilesOnOwner,
+                              const GetLocalTiles &getLocalTiles);
+
       void gatherMotionChannel() override;
       void writeMotionChannel(void *stagingArea) override;
       

@@ -21,8 +21,33 @@ namespace BARNEY_NS {
     rtc::AccelHandle getAccelHandle(Group *ig)
     { return ig->getDD(); }
     
+    bool canUseWideBVH(Group *ig)
+    {
+      InstanceGroup *instances = dynamic_cast<InstanceGroup *>(ig);
+      return instances && instances->allWide;
+    }
+    
     Device::~Device()
-    {}
+    {
+      SetActiveGPU forDuration(this);
+      if (traceScratch)
+        BARNEY_CUDA_CALL_NOTHROW(Free(traceScratch));
+    }
+
+    void *Device::getTraceScratch(size_t numBytes)
+    {
+      if (numBytes > traceScratchBytes) {
+        SetActiveGPU forDuration(this);
+        // kernels that still use the old memory may still be running
+        sync();
+        if (traceScratch) BARNEY_CUDA_CALL(Free(traceScratch));
+        traceScratch = 0;
+        traceScratchBytes = 0;
+        BARNEY_CUDA_CALL(Malloc(&traceScratch,numBytes));
+        traceScratchBytes = numBytes;
+      }
+      return traceScratch;
+    }
     
     std::string Device::toString() const
     { return "rtc::cuda::Device(physical="+std::to_string(physicalID)+")"; }

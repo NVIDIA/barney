@@ -41,10 +41,13 @@ namespace BARNEY_NS {
                      bool dbg=false) const;
 
       inline __rtc_device
-      void setHit(Ray &ray,
+      void setHit(MergedRay &ray,
                   const HitAttributes &hitData,
                   const Sampler::DD *samplers,
-                  bool dbg=false) const;
+                  bool dbg=false,
+                  /*! anything other than 1 is only allowed for rays that
+                      have canReportTransparency set */
+                  float opacity=1.f) const;
 #endif      
       Type type;
       AlphaMode alphaMode = AlphaMode::Opaque;
@@ -104,21 +107,24 @@ namespace BARNEY_NS {
       const float opacity = rawOpacity(hitData,samplers,dbg);
       if (alphaMode == AlphaMode::Mask)
         return (opacity < alphaCutoff) ? 0.f : 1.f;
-      // Blend: opacity doubles as the stochastic keep probability, so it
+      // Blend: for rays that can report transparency this is the blend
+      // weight; for all others it is the stochastic keep probability. It
       // must be clamped into [0,1] even if a texture returns out-of-range
       // values.
       return clamp(opacity, 0.f, 1.f);
     }
 
     inline __rtc_device
-    void DeviceMaterial::setHit(Ray &ray,
+    void DeviceMaterial::setHit(MergedRay &ray,
                                 const HitAttributes &hitData,
                                 const Sampler::DD *samplers,
-                                bool dbg) const
+                                bool dbg,
+                                float opacity) const
     {
       ray.setHit(hitData.worldPosition,hitData.worldShadingNormal,
                  hitData.t,createBSDF(hitData,samplers,dbg),
                  hitData.worldGeometricNormal);
+      ray.hitOpacity = opacity;
     }
 #endif
   }

@@ -97,6 +97,35 @@ namespace BARNEY_NS {
       return hadHit;
     }
 
+    /*! whether given point is inside the rounded cone; this is the sign
+        of quilez' signed distance function for that shape */
+    inline __rtc_device bool insideRoundedCone(const vec4f a,
+                                               const vec4f b,
+                                               const vec3f p)
+    {
+      const vec3f ba = getPos(b) - getPos(a);
+      const vec3f pa = p - getPos(a);
+      const float rr = a.w - b.w;
+      const float l2 = dot(ba,ba);
+      if (l2 <= rr*rr)
+        // one end's sphere contains the other
+        return min(dot(pa,pa) - a.w*a.w,
+                   dot(pa-ba,pa-ba) - b.w*b.w) < 0.f;
+      const float a2 = l2 - rr*rr;
+      const float y  = dot(pa,ba);
+      const float z  = y - l2;
+      const vec3f x  = pa*l2 - ba*y;
+      const float x2 = dot(x,x);
+      const float y2 = y*y*l2;
+      const float z2 = z*z*l2;
+      const float k  = (rr < 0.f ? -1.f : 1.f)*rr*rr*x2;
+      if ((z < 0.f ? -1.f : 1.f)*a2*z2 > k)
+        return sqrtf(x2+z2) < b.w*l2;
+      if ((y < 0.f ? -1.f : 1.f)*a2*y2 < k)
+        return sqrtf(x2+y2) < a.w*l2;
+      return sqrtf(x2*a2/l2) + y*rr < a.w*l2;
+    }
+
     inline __rtc_device box3f getBounds(vec4f va, vec4f vb)
     {
       vec3f a  = getPos(va);
@@ -159,7 +188,7 @@ namespace BARNEY_NS {
           = *(Capsules::DD*)ti.getProgramData();
         const OptixGlobals &globals = OptixGlobals::get(ti);
         const World::DD &world = globals.world;
-        Ray &ray    = *(Ray*)ti.getPRD();
+        MergedRay &ray    = *(MergedRay*)ti.getPRD();
 
         const vec2i idx = self.indices[primID];
 
@@ -171,6 +200,12 @@ namespace BARNEY_NS {
         vec3f ray_org  = ti.getObjectRayOrigin();
         vec3f ray_dir  = ti.getObjectRayDirection();
         float len_dir = length(ray_dir);
+        /* same as for spheres: a capsule is a _single_ transparent layer,
+           so a ray that continues behind a transparent surface must not
+           find anything (in particular, the end caps' spheres) in a
+           capsule that it already went into */
+        if (ray.isTransparencyRay && insideRoundedCone(v0,v1,ray_org))
+          return;
         vec3f objectN;
 
         // set up move-your-origin trick: compute bbox, perform ray-box
@@ -266,7 +301,9 @@ namespace BARNEY_NS {
 
         const float coverage
           = material.coverage(hitData,world.samplers,ray.dbg());
-        if (coverage < 1.f) {
+        if (coverage < minOpacity)
+          return;
+        if (coverage < 1.f && !ray.canReportTransparency) {
           Random rng(ray.rngSeed,hash(ti.getRTCInstanceIndex(),
                                       ti.getGeometryIndex(),
                                       ti.getPrimitiveIndex()));
@@ -282,23 +319,10 @@ namespace BARNEY_NS {
         // .... let optix know we did have a hit.
         ti.reportIntersection(hit_t, 0);
         // ... store the hit in the ray, rqs-style ...
-        material.setHit(ray,hitData,world.samplers,ray.dbg());
-        if (globals.hitIDs) {
-          const int rayID
-            = ti.getLaunchIndex().x
-            + ti.getLaunchDims().x
-            * ti.getLaunchIndex().y;
-          /* keep closest (ID-pass) hit only, and record its depth */
-          if (hit_t < globals.hitIDs[rayID].depth) {
-            globals.hitIDs[rayID].primID = primID;
-            globals.hitIDs[rayID].instID
-              = world.instIDToUserInstID
-              ? world.instIDToUserInstID[instID]
-              : instID;
-            globals.hitIDs[rayID].objID  = self.userID;
-            globals.hitIDs[rayID].depth  = hit_t;
-          }
-        }
+        material.setHit(ray,hitData,world.samplers,ray.dbg(),
+                        ray.canReportTransparency ? coverage : 1.f);
+        OptixGlobals::recordHitIDs(globals,ray,ti,
+                                   primID,instID,self.userID);
 
       }
 #endif

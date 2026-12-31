@@ -5,6 +5,8 @@
 #pragma once
 
 #include "native/Context.h"
+#include "native/render/Ray.h"
+#include "native/render/HitIDs.h"
 
 namespace BARNEY_NS {
   namespace native {
@@ -19,23 +21,42 @@ namespace BARNEY_NS {
         const WorkerTopo::Device *myDev;
         const WorkerTopo::Device *sendPartner;
         const WorkerTopo::Device *recvPartner;
+
+        /*! the rays, hits, and hit IDs (if required) that this device
+            is currently tracing */
+        Ray    *rays   = nullptr;
+        Hits    hits;
+        HitIDs *hitIDs = nullptr;
+        int     numRays = 0;
+
+        /*! where to receive those that get forwarded to us. for rays
+            we use the emit queue for that, which isn't otherwise used
+            during trace */
+        Hits    recvHits;
+        HitIDs *recvHitIDs = nullptr;
+        int     numRecv    = 0;
       };
       PLD *getPLD(Device *device);
 
       std::vector<PLD> perLogical;
     
       RQSBase(Context *context);
+      ~RQSBase() override;
+
+      void freeBuffers() override;
 
       void traceRays(const std::vector<World *> &worlds,
                      uint32_t rngSeed,
                      bool needHitIDs) override;
 
-      /*! forward rays (during global trace); returns if _after_ that
-        forward the rays need more tracing (true) or whether they're
-        done (false) */
-      virtual bool forwardRays(bool needHitIDs) = 0;
+      /*! have every device send its current rays and hits (and hit
+        IDs, if required) to its sendPartner's emitRays, recvHits, and
+        recvHitIDs, and set that device's numRecv accordingly. only
+        called if there's more than one device per island */
+      virtual void forwardRays(bool needHitIDs) = 0;
 
-      int numTimesForwarded = 0;
+    private:
+      void allocBuffers(bool needHitIDs);
     };
   
   }

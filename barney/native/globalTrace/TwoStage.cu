@@ -4,6 +4,8 @@
 
 #include "barney/native/MPIContext.h"
 #include "barney/native/globalTrace/TwoStage.h"
+#include <map>
+#include <set>
 #include "barney/native/DeviceGroup.h"
 #include "barney/native/render/RayQueue.h"
 #include "barney/native/FromEnv.h"
@@ -51,84 +53,144 @@ namespace BARNEY_NS {
       std::cout << ss.str();
     }
   
+    /* defined in All2all.cu */
     __rtc_global
-    void buildHitsOnly(const rtc::ComputeInterface &ci,
-                       HitOnly *hitOnly,
-                       Ray *rayQueue,
-                       int N);
-  
-    __rtc_global
-    void reduceReceivedHitsKernel_intraNode(const rtc::ComputeInterface &ci,
-                                            HitOnly *hitOnly,
-                                            int nRays,
-                                            int reduceFactor)
-    {
-#if RTC_DEVICE_CODE
-      int tid = ci.getLaunchIndex().x;
-      if (tid >= nRays) return;
-
-      HitOnly reduced = hitOnly[tid];
-      for (int peer=1;peer<reduceFactor;peer++) {
-        HitOnly *hit = hitOnly+peer*nRays+tid;
-      
-        if (hit->tHit >= reduced.tHit) continue;
-      
-        reduced = *hit;
-      }
-      hitOnly[tid] = reduced;
-#endif
-    }
-  
-    __rtc_global
-    void reduceReceivedHitsKernel_crossNodes(const rtc::ComputeInterface &ci,
-                                             Ray *rayQueueThisRank,
-                                             HitOnly *hitOnlyAllRanks,
-                                             int nRays,
-                                             int reduceFactor)
-    {
-#if RTC_DEVICE_CODE
-      int tid = ci.getLaunchIndex().x;
-      if (tid >= nRays) return;
-    
-      Ray ray = rayQueueThisRank[tid];
-      for (int peer=0;peer<reduceFactor;peer++) {
-        HitOnly *hit = hitOnlyAllRanks+peer*nRays+tid;
-
-        if (hit->tHit >= ray.tMax) continue;
-
-        ray.tMax     = hit->tHit;
-        ray.bsdfType = hit->bsdfType;
-        ray.hitBSDF  =  hit->hitBSDF;
-        ray.P        =  hit->P;
-        ray.shadingNormal = hit->shadingNormal;
-        ray.geometricNormal = hit->geometricNormal;
-      }
-      rayQueueThisRank[tid] = ray;
-#endif
-    }
-  
-  
-    __rtc_global
-    void initHitIDs(const rtc::ComputeInterface &ci,
+    void reduceHits(const rtc::ComputeInterface &ci,
+                    Hits    hits,
                     HitIDs *hitIDs,
-                    int N);
+                    int nRays,
+                    int numSets);
+
+    /*! waves in which a group of ranks has fewer rays than this (in
+        total) always exchange full hits: below that, the additional
+        round trips cost more than the smaller messages can save */
+    constexpr int minRaysForDistancesFirst = 16*1024;
+
+    /*! marks rays that none of the ranks has found a hit for */
+    constexpr uint8_t noWinner = 255;
+
+    /*! extract the hits' distances. Misses are infinitely far away
+        (rather than at the ray's tMax), so they never win */
     __rtc_global
-    void reduceHitIDs(const rtc::ComputeInterface &ci,
-                      HitIDs *out,
-                      const HitIDs *in,
-                      int nRays,
-                      int numSets);
+    void getHitDistances(const rtc::ComputeInterface &ci,
+                         float     *distances,
+                         Hits       hits,
+                         int        numHits)
+    {
+#if RTC_DEVICE_CODE
+      int tid = ci.getLaunchIndex().x;
+      if (tid >= numHits) return;
+      distances[tid]
+        = hits.isMiss(tid)
+        ? BARNEY_INF
+        : hits.getDistance(tid);
+#endif
+    }
+
+    /*! given 'numSets' consecutive sets of 'numRays' distances each
+        (one per rank that traced these rays), find which rank has the
+        closest hit, and count how many rays each rank wins. Same as in
+        reduceHits(), the first one wins if there are several. */
     __rtc_global
-    void createRayOnly(const rtc::ComputeInterface &ci,
-                       RayOnly *rayOnly,
-                       Ray *rayQueue,
-                       int N);
+    void pickWinners(const rtc::ComputeInterface &ci,
+                     uint8_t     *winners,
+                     int         *numWins,
+                     const float *distances,
+                     int          numRays,
+                     int          numSets)
+    {
+#if RTC_DEVICE_CODE
+      int tid = ci.getLaunchIndex().x;
+      if (tid >= numRays) return;
+
+      float closest = BARNEY_INF;
+      int   winner  = -1;
+      for (int set=0;set<numSets;set++) {
+        const float distance = distances[size_t(set)*numRays+tid];
+        if (distance < closest) {
+          closest = distance;
+          winner  = set;
+        }
+      }
+      winners[tid] = winner < 0 ? noWinner : uint8_t(winner);
+      if (winner >= 0)
+        ci.atomicAdd(numWins+winner,1);
+#endif
+    }
+
+    /*! for the rays of one other rank: append all those hits where
+        we're the winner to what we send to that rank. The order is
+        arbitrary, so this also stores which ray each one is for */
     __rtc_global
-    void buildStagedRayQueue(const rtc::ComputeInterface &ci,
-                             Ray *rayQueue,
-                             RayOnly *rayOnly,
-                             int N);
-  
+    void packWinningHits(const rtc::ComputeInterface &ci,
+                         Hits           packedHits,
+                         /*! both hit IDs may be null if not required */
+                         HitIDs        *packedHitIDs,
+                         int           *rayIDs,
+                         int           *numPacked,
+                         Hits           hits,
+                         const HitIDs  *hitIDs,
+                         const uint8_t *winners,
+                         int            numRays,
+                         int            ourself)
+    {
+#if RTC_DEVICE_CODE
+      int tid = ci.getLaunchIndex().x;
+      if (tid >= numRays) return;
+      if (winners[tid] != ourself) return;
+
+      const int slot = ci.atomicAdd(numPacked,1);
+      packedHits.copy(slot,hits,tid);
+      rayIDs[slot]     = tid;
+      if (hitIDs)
+        packedHitIDs[slot] = hitIDs[tid];
+#endif
+    }
+
+    /*! write the winning hits we received over our own (farther) ones;
+        every ray has at most one winner, so there are no conflicts */
+    __rtc_global
+    void unpackWinningHits(const rtc::ComputeInterface &ci,
+                           Hits          hits,
+                           /*! both hit IDs may be null if not required */
+                           HitIDs       *hitIDs,
+                           Hits          packedHits,
+                           const HitIDs *packedHitIDs,
+                           const int    *rayIDs,
+                           int           numPacked)
+    {
+#if RTC_DEVICE_CODE
+      int tid = ci.getLaunchIndex().x;
+      if (tid >= numPacked) return;
+      const int rayID = rayIDs[tid];
+      hits.copy(rayID,packedHits,tid);
+      if (hitIDs)
+        hitIDs[rayID] = packedHitIDs[tid];
+#endif
+    }
+    
+    bool TwoStage::supports(const WorkerTopo &topo, int numRanks)
+    {
+      const int numDevices = (int)topo.allDevices.size();
+      if (numDevices != numRanks)
+        return false;
+      // more than one copy of the scene, or ranks that do not have any data
+      if (topo.islands.size() != 1 || topo.islandSize() != numDevices)
+        return false;
+      std::set<int> ranks;
+      std::map<size_t,int> gpuCountInHost;
+      for (auto &dev : topo.allDevices) {
+        ranks.insert(dev.worldRank);
+        gpuCountInHost[dev.hostNameHash]++;
+      }
+      if ((int)ranks.size() != numRanks)
+        return false;
+      for (auto &count : gpuCountInHost)
+        if (count.second != gpuCountInHost.begin()->second)
+          return false;
+      return true;
+    }
+
     TwoStage::TwoStage(MPIContext *context)
       : GlobalTraceImpl(context),
         context(context),
@@ -136,7 +198,12 @@ namespace BARNEY_NS {
         topo(context->topo.get()),
         logTopo(FromEnv::logTopo),
         logQueues(FromEnv::logQueues),
-        opt_mpi(FromEnv::enabled("opt_mpi"))
+        opt_mpi(FromEnv::enabled("opt_mpi")),
+        distancesFirst_crossNodes
+        (!FromEnv::explicitlyDisabled("distances-first")),
+        distancesFirst_intraNode
+        (!FromEnv::explicitlyDisabled("distances-first") &&
+         !FromEnv::explicitlyDisabled("distances-first-intra"))
     {
       prof_rank = world.rank;
 #if TWO_STAGE_PROFILE
@@ -211,35 +278,31 @@ namespace BARNEY_NS {
     }
 
 
-    void TwoStage::ensureAllOurQueuesAreLargeEnough()
+    TwoStage::~TwoStage()
     {
-      auto rtc = device->rtc;
-      size_t ourRequiredQueueSize
-        = device->rayQueue->size * numGlobal;
-      if (ourRequiredQueueSize > currentReservedSize) {
-        if (logQueues) {
-          std::cout << "resizing ray queues from " << currentReservedSize
-                    << " to " << ourRequiredQueueSize << std::endl;
-        }
-        for (int i=0;i<2;i++)
-          if (raysOnly[i]) rtc->freeMem(raysOnly[i]);
-        for (int i=0;i<2;i++)
-          if (hitsOnly[i]) rtc->freeMem(hitsOnly[i]);
-        for (int i=0;i<2;i++)
-          if (hitIDsOnly[i]) rtc->freeMem(hitIDsOnly[i]);
-      
-        if (stagedRayQueue) rtc->freeMem(stagedRayQueue);
-      
-        size_t N = ourRequiredQueueSize+1024;
-        for (int i=0;i<2;i++)
-          raysOnly[i] = (RayOnly*)rtc->allocMem(N*sizeof(RayOnly));
-        for (int i=0;i<2;i++)
-          hitsOnly[i] = (HitOnly*)rtc->allocMem(N*sizeof(HitOnly));
-        for (int i=0;i<2;i++)
-          hitIDsOnly[i] = (HitIDs*)rtc->allocMem(N*sizeof(HitIDs));
-        stagedRayQueue = (Ray *)rtc->allocMem(N*sizeof(Ray));
-      
-        currentReservedSize = N;
+      freeBuffers();
+    }
+
+    void TwoStage::freeBuffers()
+    {
+      SetActiveGPU forDuration(device);
+      for (int i=0;i<2;i++) {
+        freeArray(device,raysOnly[i]);
+        freeHits(device,hitsOnly[i]);
+        freeArray(device,hitIDsOnly[i]);
+      }
+    }
+
+    void TwoStage::allocBuffers(bool needHitIDs)
+    {
+      SetActiveGPU forDuration(device);
+      /* every device has the same queue size, so neither stage can ever
+         have more rays (or hits) than this */
+      const size_t N = size_t(device->rayQueue->size) * numGlobal;
+      for (int i=0;i<2;i++) {
+        if (!raysOnly[i]) allocArray(device,raysOnly[i],N);
+        if (!hitsOnly[i]) hitsOnly[i] = allocHits(device,N);
+        if (needHitIDs && !hitIDsOnly[i]) allocArray(device,hitIDsOnly[i],N);
       }
     }
 
@@ -270,42 +333,39 @@ namespace BARNEY_NS {
       all GPUs that have same phsycail ID in all OTHER ranks, but NOT
       with other GPUs in same rank
     */
+    /*! (asynchronously) copy that part of an exchange that a rank
+        would otherwise send to itself. Do not use MPI for that: open
+        mpi moves device memory that a rank sends to itself through host
+        memory, at around 1GB/s */
+    template<typename T>
+    void TwoStage::copyOwnShare(T *dst, const T *src, int count)
+    {
+      if (count > 0)
+        device->rtc->copyAsync(dst,src,count*sizeof(T));
+    }
+
     void TwoStage::sendAndReceiveRays_crossNodes()
     {
       ENTER();
-      // -----------------------------------------------------------------------------
-      // first, create 'raysOnly[]' array, for each local device
-      // -----------------------------------------------------------------------------
+      /* our own rays get sent straight out of our emit queue */
       int myRayCount = device->rayQueue->numActive;
-      {
-        SetActiveGPU forDuration(device);
-        int bs = 128;
-        int nb = divRoundUp(myRayCount,bs);
-        __rtc_launch(device->rtc,
-                     createRayOnly,
-                     nb,bs,
-                     // args
-                     raysOnly[0],
-                     device->rayQueue->traceAndShadeReadQueue.rays,
-                     myRayCount);
-      }
-
+      Ray *ourRays = device->rayQueue->emitRays;
 
       if (opt_mpi) {
         crossNodes.comm.allGather(crossNodes.rayCounts.data(),&myRayCount,1);
 
-        void *sendBuf = raysOnly[0];
-        int sendCount = myRayCount*sizeof(RayOnly);
+        void *sendBuf = ourRays;
+        int sendCount = myRayCount*sizeof(Ray);
         void *recvBuf = raysOnly[1];
         std::vector<int> recvCounts(crossNodes.comm.size);
         std::vector<int> recvOffsets(crossNodes.comm.size);
         int sumCounts = 0;
         for (int i=0;i<crossNodes.comm.size;i++) {
           recvOffsets[i] = sumCounts;
-          recvCounts[i] = crossNodes.rayCounts[i]*sizeof(RayOnly);
+          recvCounts[i] = crossNodes.rayCounts[i]*sizeof(Ray);
           sumCounts += recvCounts[i];
         }
-        crossNodes.sumRaysReceived = sumCounts / sizeof(RayOnly);
+        crossNodes.sumRaysReceived = sumCounts / sizeof(Ray);
         if (logQueues) 
           printf("xchg-rays-cross r%i we have %i sumrecv %i first two counts %i %i\n",
                  myGID,myRayCount,crossNodes.sumRaysReceived,
@@ -328,10 +388,14 @@ namespace BARNEY_NS {
           if (logQueues) 
             printf("splat-cross r%i receiving %i from %i (q 0->1)\n",
                    myGID,recvCount,rankOf(h,gpuIdx));
-          world.recv(rankOf(h,gpuIdx),0,raysOnly[1]+recvOfs,
-                     recvCount,req);
+          if (h == hostIdx) {
+            copyOwnShare(raysOnly[1]+recvOfs,ourRays,recvCount);
+          } else {
+            world.recv(rankOf(h,gpuIdx),0,raysOnly[1]+recvOfs,
+                       recvCount,req);
+            requests.push_back(req);
+          }
           recvOfs += recvCount;
-          requests.push_back(req);
         }
         crossNodes.sumRaysReceived = recvOfs;
         if (logQueues) 
@@ -339,15 +403,17 @@ namespace BARNEY_NS {
                  myGID,crossNodes.sumRaysReceived);
     
         for (int h=0;h<numHosts;h++) {
+          if (h == hostIdx) continue;
           MPI_Request req;
           if (logQueues) 
             printf("splat-cross r%i sending %i to %i (q 0->1)\n",
                    myGID,myRayCount,rankOf(h,gpuIdx));
-          world.send(rankOf(h,gpuIdx),0,raysOnly[0],myRayCount,req);
+          world.send(rankOf(h,gpuIdx),0,ourRays,myRayCount,req);
           requests.push_back(req);
         }
     
         BN_MPI_CALL(Waitall(requests.size(),requests.data(),MPI_STATUSES_IGNORE));
+        device->rtc->sync();
       }
       LEAVE(recvOfs,"sendAndReceiveRays_crossNodes");
     }
@@ -368,16 +434,16 @@ namespace BARNEY_NS {
         void *sendBuf = raysOnly[1];
         void *recvBuf = raysOnly[0];
 
-        int sendCount = numRaysWeHave*sizeof(RayOnly);
+        int sendCount = numRaysWeHave*sizeof(Ray);
         std::vector<int> recvCounts(intraNode.comm.size);
         std::vector<int> recvOffsets(intraNode.comm.size);
         int sumCounts = 0;
         for (int i=0;i<intraNode.comm.size;i++) {
           recvOffsets[i] = sumCounts;
-          recvCounts[i] = intraNode.rayCounts[i]*sizeof(RayOnly);
+          recvCounts[i] = intraNode.rayCounts[i]*sizeof(Ray);
           sumCounts += recvCounts[i];
         }
-        intraNode.sumRaysReceived = sumCounts / sizeof(RayOnly);
+        intraNode.sumRaysReceived = sumCounts / sizeof(Ray);
 
         if (logQueues) 
           printf("xchg-rays-intra r%i we have %i sumrecv %i\n",
@@ -389,6 +455,7 @@ namespace BARNEY_NS {
                                MPI_BYTE,
                                intraNode.comm));
       } else {
+        device->rtc->sync();
         std::vector<MPI_Request> requests;
         int recvOfs = 0;
         for (int g=0;g<gpusPerHost;g++) {
@@ -399,11 +466,15 @@ namespace BARNEY_NS {
           if (logQueues) 
             printf("splat-intra r%i receiving %i from %i (q 1->0)\n",
                    myGID,raysOnPeer,rankOf(hostIdx,g));
-          world.recv(rankOf(hostIdx,g),0,
-                     raysOnly[0]+recvOfs,raysOnPeer,
-                     req);
+          if (g == gpuIdx) {
+            copyOwnShare(raysOnly[0]+recvOfs,raysOnly[1],raysOnPeer);
+          } else {
+            world.recv(rankOf(hostIdx,g),0,
+                       raysOnly[0]+recvOfs,raysOnPeer,
+                       req);
+            requests.push_back(req);
+          }
           recvOfs += raysOnPeer;
-          requests.push_back(req);
         }
         intraNode.sumRaysReceived = recvOfs;
         if (logQueues) 
@@ -414,6 +485,7 @@ namespace BARNEY_NS {
         for (int h=0;h<numHosts;h++)
           numRaysWeHave += global.rayCounts[rankOf(h,gpuIdx)];
         for (int g=0;g<gpusPerHost;g++) {
+          if (g == gpuIdx) continue;
           MPI_Request req;
           if (logQueues) 
             printf("splat-intra r%i sending %i to %i (q 1->0)\n",
@@ -424,6 +496,7 @@ namespace BARNEY_NS {
           requests.push_back(req);
         }
         BN_MPI_CALL(Waitall(requests.size(),requests.data(),MPI_STATUSES_IGNORE));
+        device->rtc->sync();
       }
     
       LEAVE(recvOfs,"sendAndReceiveRays_intraNode");
@@ -435,21 +508,64 @@ namespace BARNEY_NS {
                              uint32_t rngSeed,
                              bool needHitIDs) 
     {
-      ensureAllOurQueuesAreLargeEnough();
+      allocBuffers(needHitIDs);
       exchangeHowManyRaysEachDeviceHas();
       sendAndReceiveRays_crossNodes();
       sendAndReceiveRays_intraNode();
 
       traceAllReceivedRays(worlds,rngSeed,needHitIDs);
 
-      exchangeHits_intraNode(hitsOnly);
-      if (needHitIDs)
-        exchangeHits_intraNode(hitIDsOnly);
-      reduceHits_intraNode(needHitIDs);
-      exchangeHits_crossNodes(hitsOnly);
-      if (needHitIDs)
-        exchangeHits_crossNodes(hitIDsOnly);
-      reduceHits_crossNodes(needHitIDs);
+      /* 'hits' is where the current hits are, 'other' the buffers that
+         are free for the next exchange to use */
+      HitBuffers hits  = { hitsOnly[0], needHitIDs?hitIDsOnly[0]:nullptr };
+      HitBuffers other = { hitsOnly[1], needHitIDs?hitIDsOnly[1]:nullptr };
+
+      const HitGroup intra = getIntraNodeGroup();
+      if (distancesFirst_intraNode && canUseDistancesFirst(intra)) {
+        exchangeWinningHits(intra,hits,other);
+      } else if (intra.size() > 1) {
+        exchangeHits_intraNode(other.hits.data,hits.hits.data,
+                              hits.hits.stride);
+        if (needHitIDs)
+          exchangeHits_intraNode(other.hitIDs,hits.hitIDs,sizeof(HitIDs));
+        reduceHits_intraNode(other);
+        std::swap(hits,other);
+      }
+
+      const HitGroup cross = getCrossNodesGroup();
+      if (distancesFirst_crossNodes && canUseDistancesFirst(cross)) {
+        exchangeWinningHits(cross,hits,other);
+      } else if (cross.size() > 1) {
+        exchangeHits_crossNodes(other.hits.data,hits.hits.data,
+                               hits.hits.stride);
+        if (needHitIDs)
+          exchangeHits_crossNodes(other.hitIDs,hits.hitIDs,sizeof(HitIDs));
+        reduceHits_crossNodes(other);
+        std::swap(hits,other);
+      }
+
+      /* the rays we traced also include our own ones, so shade can read
+         them from there; which leaves the emit queue available for
+         writing new rays. those are ordered by gpu first, then by
+         host */
+      size_t ourOffset = 0;
+      if (opt_mpi) {
+        for (int i=0;i<intraNode.comm.rank;i++)
+          ourOffset += intraNode.rayCounts[i];
+        for (int i=0;i<crossNodes.comm.rank;i++)
+          ourOffset += crossNodes.rayCounts[i];
+      } else {
+        for (int g=0;g<gpuIdx;g++)
+          for (int h=0;h<numHosts;h++)
+            ourOffset += global.rayCounts[rankOf(h,g)];
+        for (int h=0;h<hostIdx;h++)
+          ourOffset += global.rayCounts[rankOf(h,gpuIdx)];
+      }
+      device->rayQueue->traced = {
+        raysOnly[0]+ourOffset,
+        hits.hits,
+        hits.hitIDs
+      };
     }
 
 
@@ -460,76 +576,236 @@ namespace BARNEY_NS {
     
       SetActiveGPU forDuration(device);
       int numRaysWeHaveTotal = intraNode.sumRaysReceived;
-      {
-        ENTER();
-        if (logQueues) 
-          printf("buildlocalrays r%i total rays %i (q0)\n",
-                 myGID,numRaysWeHaveTotal);
-        __rtc_launch(device->rtc,
-                     buildStagedRayQueue,
-                     divRoundUp(numRaysWeHaveTotal,1024),1024,
-                     // args
-                     stagedRayQueue,
-                     raysOnly[0],
-                     numRaysWeHaveTotal);
-        if (needHitIDs)
-          __rtc_launch(device->rtc,
-                       initHitIDs,
-                       divRoundUp(numRaysWeHaveTotal,1024),1024,
-                       // args
-                       hitIDsOnly[0],
-                       numRaysWeHaveTotal);
-      
-        device->rtc->sync();
-        LEAVE(numRaysWeHaveTotal,"buildStagedRayQueue");
-      }
-    
-      auto savedOriginalRayCount = device->rayQueue->numActive;
-      auto savedOriginalRayQueue = device->rayQueue->traceAndShadeReadQueue.rays;
-      auto savedOriginalHitIDs = device->rayQueue->traceAndShadeReadQueue.hitIDs;
-      device->rayQueue->traceAndShadeReadQueue.rays = stagedRayQueue;
-      /* have trace write hit IDs straight into the buffer that gets
-         sent back in the intra-node hit exchange */
-      device->rayQueue->traceAndShadeReadQueue.hitIDs = hitIDsOnly[0];
-      device->rayQueue->numActive = numRaysWeHaveTotal;
-
-      {
-        ENTER()
-          if (logQueues) 
-            printf("localtrace r%i total rays %i\n",
-                   myGID,numRaysWeHaveTotal);
-        context->traceRaysLocally(worlds,rngSeed,needHitIDs);
-        device->rtc->sync();
-        LEAVE(numRaysWeHaveTotal,"localTrace");
-      }
-    
+      ENTER();
       if (logQueues) 
-        printf("buildhits r%i total rays %i (q0)\n",
+        printf("localtrace r%i total rays %i\n",
                myGID,numRaysWeHaveTotal);
-      {
-        ENTER();
-        __rtc_launch(device->rtc,
-                     buildHitsOnly,
-                     divRoundUp(numRaysWeHaveTotal,1024),1024,
-                     // args
-                     hitsOnly[0],
-                     stagedRayQueue,
-                     numRaysWeHaveTotal);
-        device->rtc->sync();
-        LEAVE(numRaysWeHaveTotal,"buildHitsOnly");
-      }
-      device->rayQueue->numActive = savedOriginalRayCount;
-      device->rayQueue->traceAndShadeReadQueue.rays = savedOriginalRayQueue;
-      device->rayQueue->traceAndShadeReadQueue.hitIDs = savedOriginalHitIDs;
+      device->rtc->sync();
+      /* trace the received rays straight out of the receive buffer,
+         and have trace write hits and hit IDs straight into the
+         buffers that get sent back in the intra-node hit exchange */
+      context->traceRaysLocally(worlds,
+                                {{raysOnly[0],
+                                  hitsOnly[0],
+                                  needHitIDs?hitIDsOnly[0]:nullptr,
+                                  numRaysWeHaveTotal}},
+                                rngSeed,/*initHits*/true);
+      device->rtc->sync();
+      LEAVE(numRaysWeHaveTotal,"localTrace");
     }
   
-    template<typename T>
-    void TwoStage::exchangeHits_intraNode(T *const buffers[2])
+    TwoStage::HitGroup TwoStage::getIntraNodeGroup()
+    {
+      HitGroup group;
+      if (opt_mpi) {
+        group.comm = &intraNode.comm;
+        group.self = intraNode.comm.rank;
+        for (int i=0;i<intraNode.comm.size;i++)
+          group.add(i,intraNode.rayCounts[i]);
+      } else {
+        group.comm = &world;
+        group.self = gpuIdx;
+        for (int g=0;g<gpusPerHost;g++) {
+          int raysOnPeer = 0;
+          for (int h=0;h<numHosts;h++)
+            raysOnPeer += global.rayCounts[rankOf(h,g)];
+          group.add(rankOf(hostIdx,g),raysOnPeer);
+        }
+      }
+      return group;
+    }
+
+    TwoStage::HitGroup TwoStage::getCrossNodesGroup()
+    {
+      HitGroup group;
+      if (opt_mpi) {
+        group.comm = &crossNodes.comm;
+        group.self = crossNodes.comm.rank;
+        for (int i=0;i<crossNodes.comm.size;i++)
+          group.add(i,crossNodes.rayCounts[i]);
+      } else {
+        group.comm = &world;
+        group.self = hostIdx;
+        for (int h=0;h<numHosts;h++)
+          group.add(rankOf(h,gpuIdx),global.rayCounts[rankOf(h,gpuIdx)]);
+      }
+      return group;
+    }
+
+    /*! all ranks in a group have the same ray counts, so they all come
+        to the same result */
+    bool TwoStage::canUseDistancesFirst(const HitGroup &group)
+    {
+      return group.size() > 1
+        && group.size() < noWinner
+        && group.numRays >= minRaysForDistancesFirst;
+    }
+
+    void TwoStage::exchangeWinningHits(const HitGroup &group,
+                                       HitBuffers     &hits,
+                                       HitBuffers     &other)
     {
       ENTER();
+      SetActiveGPU forDuration(device);
+      auto rtc = device->rtc;
+      const int numRanks   = group.size();
+      const int self       = group.self;
+      const int numRays    = group.numRays;
+      const int numOurRays = group.rayCount[self];
+      const int ourOfs     = group.rayOfs[self];
+      const int bs = 128;
+
+      /* once all rays have arrived in raysOnly[0] nobody needs
+         raysOnly[1] any more, so we can use that for all temporary
+         data; this requires 13 bytes per ray, and has space for 40 */
+      static_assert(sizeof(Ray) >= 2*sizeof(float)+sizeof(int)+sizeof(uint8_t));
+      uint8_t *scratch = (uint8_t *)raysOnly[1];
+      auto allocScratch = [&](size_t numBytes) {
+        uint8_t *ptr = scratch;
+        scratch += (numBytes+15) & ~size_t(15);
+        return ptr;
+      };
+      /* distances of all hits we found, ordered like those */
+      float *ourDistances = (float *)allocScratch(numRays*sizeof(float));
+      /* distances that each of the ranks found for our own rays */
+      float *distances    = (float *)allocScratch(size_t(numRanks)*numOurRays
+                                                  *sizeof(float));
+      /* which ray each of the packed hits is for */
+      int   *rayIDs       = (int *)allocScratch(numRays*sizeof(int));
+      /* number of hits we get from, respectively send to, each rank */
+      int   *recvCounts   = (int *)allocScratch(numRanks*sizeof(int));
+      int   *sendCounts   = (int *)allocScratch(numRanks*sizeof(int));
+      /* winner of each ray; ordered like the hits, too */
+      uint8_t *winners    = allocScratch(numRays);
+      assert(scratch <= (uint8_t *)(raysOnly[1]
+                                    +size_t(device->rayQueue->size)*numGlobal));
+
+      std::vector<MPI_Request> requests;
+      auto recv = [&](int peer, int tag, auto *ptr, int count) {
+        if (count == 0) return;
+        MPI_Request req;
+        group.comm->recv(group.rank[peer],tag,ptr,count,req);
+        requests.push_back(req);
+      };
+      auto send = [&](int peer, int tag, const auto *ptr, int count) {
+        if (count == 0) return;
+        MPI_Request req;
+        group.comm->send(group.rank[peer],tag,ptr,count,req);
+        requests.push_back(req);
+      };
+      auto waitAll = [&]() {
+        BN_MPI_CALL(Waitall(requests.size(),requests.data(),
+                            MPI_STATUSES_IGNORE));
+        requests.clear();
+      };
+
+      // ------------------------------------------------------------------
+      // step 1: tell each ray's owner how far away our hits are
+      // ------------------------------------------------------------------
+      rtc->memsetAsync(recvCounts,0,numRanks*sizeof(int));
+      rtc->memsetAsync(sendCounts,0,numRanks*sizeof(int));
+      __rtc_launch(rtc,getHitDistances,divRoundUp(numRays,bs),bs,
+                   ourDistances,hits.hits,numRays);
+      copyOwnShare(distances+size_t(self)*numOurRays,
+                   ourDistances+ourOfs,numOurRays);
+      rtc->sync();
+      for (int i=0;i<numRanks;i++)
+        if (i != self)
+          recv(i,0,distances+size_t(i)*numOurRays,numOurRays);
+      for (int i=0;i<numRanks;i++)
+        if (i != self)
+          send(i,0,ourDistances+group.rayOfs[i],group.rayCount[i]);
+      waitAll();
+
+      // ------------------------------------------------------------------
+      // step 2: pick the winner for each of our own rays, and tell
+      // everybody who that is
+      // ------------------------------------------------------------------
+      if (numOurRays > 0)
+        __rtc_launch(rtc,pickWinners,divRoundUp(numOurRays,bs),bs,
+                     winners+ourOfs,recvCounts,
+                     (const float *)distances,numOurRays,numRanks);
+      std::vector<int> numToRecv(numRanks), numToSend(numRanks);
+      rtc->copyAsync(numToRecv.data(),recvCounts,numRanks*sizeof(int));
+      rtc->sync();
+      for (int i=0;i<numRanks;i++)
+        if (i != self)
+          recv(i,0,winners+group.rayOfs[i],group.rayCount[i]);
+      for (int i=0;i<numRanks;i++)
+        if (i != self)
+          send(i,0,winners+ourOfs,numOurRays);
+      waitAll();
+
+      // ------------------------------------------------------------------
+      // step 3: send the hits that did win to the rays' owners. What we
+      // send to any other rank goes to where that rank's rays are in
+      // 'hits'; which leaves the part of our own rays for what we
+      // receive (each of our rays gets at most one hit)
+      // ------------------------------------------------------------------
+      for (int i=0;i<numRanks;i++) {
+        const int ofs   = group.rayOfs[i];
+        const int count = group.rayCount[i];
+        if (i == self || count == 0) continue;
+        __rtc_launch(rtc,packWinningHits,divRoundUp(count,bs),bs,
+                     other.hits+ofs,
+                     other.hitIDs?other.hitIDs+ofs:(HitIDs *)nullptr,
+                     rayIDs+ofs,sendCounts+i,
+                     hits.hits+ofs,
+                     (const HitIDs *)(hits.hitIDs?hits.hitIDs+ofs:nullptr),
+                     (const uint8_t *)winners+ofs,
+                     count,self);
+      }
+      rtc->copyAsync(numToSend.data(),sendCounts,numRanks*sizeof(int));
+      rtc->sync();
+
+      int numReceived = 0;
+      for (int i=0;i<numRanks;i++) {
+        if (i == self) continue;
+        const int ofs = ourOfs+numReceived;
+        recv(i,0,(other.hits+ofs).data,numToRecv[i]*other.hits.stride);
+        recv(i,1,rayIDs+ofs,numToRecv[i]);
+        if (hits.hitIDs)
+          recv(i,2,other.hitIDs+ofs,numToRecv[i]);
+        numReceived += numToRecv[i];
+      }
+      for (int i=0;i<numRanks;i++) {
+        if (i == self) continue;
+        const int ofs = group.rayOfs[i];
+        send(i,0,(other.hits+ofs).data,numToSend[i]*other.hits.stride);
+        send(i,1,rayIDs+ofs,numToSend[i]);
+        if (hits.hitIDs)
+          send(i,2,other.hitIDs+ofs,numToSend[i]);
+      }
+      waitAll();
+      if (logQueues)
+        printf("winning-hits r%i: %i of %i rays' hits are from others\n",
+               myGID,numReceived,numOurRays);
+
+      // ------------------------------------------------------------------
+      // and merge these into those we found ourselves
+      // ------------------------------------------------------------------
+      hits.hits = hits.hits+ourOfs;
+      if (hits.hitIDs) hits.hitIDs += ourOfs;
+      if (numReceived > 0)
+        __rtc_launch(rtc,unpackWinningHits,divRoundUp(numReceived,bs),bs,
+                     hits.hits,hits.hitIDs,
+                     other.hits+ourOfs,
+                     (const HitIDs *)(hits.hitIDs?other.hitIDs+ourOfs:nullptr),
+                     (const int *)rayIDs+ourOfs,
+                     numReceived);
+      rtc->sync();
+      LEAVE(numRays,"exchangeWinningHits");
+    }
+
+    void TwoStage::exchangeHits_intraNode(void *_dst, const void *_src,
+                                         size_t bytesPerHit)
+    {
+      uint8_t       *const dst = (uint8_t *)_dst;
+      const uint8_t *const src = (const uint8_t *)_src;
+      ENTER();
       if (opt_mpi) {
-        void *sendBuf = buffers[0];
-        void *recvBuf = buffers[1];
+        const void *sendBuf = src;
+        void *recvBuf = dst;
         std::vector<int> sendOffsets(intraNode.comm.size);
         std::vector<int> sendCounts(intraNode.comm.size);
         std::vector<int> recvOffsets(intraNode.comm.size);
@@ -539,10 +815,10 @@ namespace BARNEY_NS {
         for (int i=0;i<intraNode.comm.size;i++) {
           int recvCount = crossNodes.sumRaysReceived;
           int sendCount = intraNode.rayCounts[i];
-          recvOffsets[i] = recvSum*sizeof(T);
-          sendOffsets[i] = sendSum*sizeof(T);
-          recvCounts[i] = recvCount*sizeof(T);
-          sendCounts[i] = sendCount*sizeof(T);
+          recvOffsets[i] = recvSum*bytesPerHit;
+          sendOffsets[i] = sendSum*bytesPerHit;
+          recvCounts[i] = recvCount*bytesPerHit;
+          sendCounts[i] = sendCount*bytesPerHit;
           sendSum += sendCount;
           recvSum += recvCount;
         }
@@ -556,19 +832,26 @@ namespace BARNEY_NS {
                               MPI_BYTE,
                               intraNode.comm));
       } else {
+        device->rtc->sync();
         std::vector<MPI_Request> requests;
         int recvOfs = 0;
+        uint8_t *ownShare = nullptr;
         for (int g=0;g<gpusPerHost;g++) {
           MPI_Request req;
           int recvCount = 0;
           for (int h=0;h<numHosts;h++)
             recvCount += global.rayCounts[rankOf(h,gpuIdx)];
-          world.recv(rankOf(hostIdx,g),0,
-                     buffers[1]+recvOfs,recvCount,req);
+          if (g == gpuIdx)
+            ownShare = dst+recvOfs*bytesPerHit;
+          else {
+            world.recv(rankOf(hostIdx,g),0,
+                       dst+recvOfs*bytesPerHit,
+                       int(recvCount*bytesPerHit),req);
+            requests.push_back(req);
+          }
           if (logQueues) 
             printf("xchg-intra r%i receiving %i from %i (q0->1)\n",
                    myGID,recvCount,rankOf(hostIdx,g));
-          requests.push_back(req);
           recvOfs += recvCount;
         }
 
@@ -579,21 +862,28 @@ namespace BARNEY_NS {
           for (int h=0;h<numHosts;h++)
             sendCount += global.rayCounts[rankOf(h,g)];
           MPI_Request req;
-          world.send(rankOf(hostIdx,g),0,
-                     buffers[0]+sendOfs,sendCount,req);
+          if (g == gpuIdx)
+            copyOwnShare(ownShare,src+sendOfs*bytesPerHit,
+                         int(sendCount*bytesPerHit));
+          else {
+            world.send(rankOf(hostIdx,g),0,
+                       src+sendOfs*bytesPerHit,
+                       int(sendCount*bytesPerHit),req);
+            requests.push_back(req);
+          }
           if (logQueues) 
             printf("xchg-intra r%i sending %i to %i (q0->1)\n",
                    myGID,sendCount,rankOf(hostIdx,g));
-          requests.push_back(req);
           sendOfs += sendCount;
         }
         BN_MPI_CALL(Waitall(requests.size(),requests.data(),MPI_STATUSES_IGNORE));
+        device->rtc->sync();
       }
       LEAVE(recvOfs,"exchangeHits_intraNode");
     }
 
 
-    void TwoStage::reduceHits_intraNode(bool needHitIDs)
+    void TwoStage::reduceHits_intraNode(const HitBuffers &buffers)
     {
       ENTER();
       SetActiveGPU forDuration(device);
@@ -607,34 +897,29 @@ namespace BARNEY_NS {
                myGID,
                gpusPerHost,
                numUniqueRaysThisGPU);
-      __rtc_launch(device->rtc,
-                   reduceReceivedHitsKernel_intraNode,
-                   divRoundUp(numUniqueRaysThisGPU,128),128,
-                   // args
-                   hitsOnly[1],
-                   numUniqueRaysThisGPU,
-                   gpusPerHost);
-      if (needHitIDs)
+      if (numUniqueRaysThisGPU > 0)
         __rtc_launch(device->rtc,
-                     reduceHitIDs,
+                     reduceHits,
                      divRoundUp(numUniqueRaysThisGPU,128),128,
                      // args
-                     hitIDsOnly[1],
-                     (const HitIDs *)hitIDsOnly[1],
+                     buffers.hits,
+                     buffers.hitIDs,
                      numUniqueRaysThisGPU,
                      gpusPerHost);
       device->rtc->sync();
       LEAVE(numUniqueRaysThisGPU*gpusPerHost,"reduceHits_intraNode");
     }
   
-    template<typename T>
-    void TwoStage::exchangeHits_crossNodes(T *const buffers[2])
+    void TwoStage::exchangeHits_crossNodes(void *_dst, const void *_src,
+                                          size_t bytesPerHit)
     {
+      uint8_t       *const dst = (uint8_t *)_dst;
+      const uint8_t *const src = (const uint8_t *)_src;
       ENTER();
       if (opt_mpi) {
         int myRayCount = device->rayQueue->numActive;
-        void *sendBuf = buffers[1];
-        void *recvBuf = buffers[0];
+        const void *sendBuf = src;
+        void *recvBuf = dst;
         std::vector<int> sendOffsets(crossNodes.comm.size);
         std::vector<int> sendCounts(crossNodes.comm.size);
         std::vector<int> recvOffsets(crossNodes.comm.size);
@@ -644,10 +929,10 @@ namespace BARNEY_NS {
         for (int i=0;i<crossNodes.comm.size;i++) {
           int recvCount = myRayCount;
           int sendCount = crossNodes.rayCounts[i];
-          recvOffsets[i] = recvSum*sizeof(T);
-          sendOffsets[i] = sendSum*sizeof(T);
-          recvCounts[i] = recvCount*sizeof(T);
-          sendCounts[i] = sendCount*sizeof(T);
+          recvOffsets[i] = recvSum*bytesPerHit;
+          sendOffsets[i] = sendSum*bytesPerHit;
+          recvCounts[i] = recvCount*bytesPerHit;
+          sendCounts[i] = sendCount*bytesPerHit;
           sendSum += sendCount;
           recvSum += recvCount;
         }
@@ -664,8 +949,10 @@ namespace BARNEY_NS {
                               MPI_BYTE,
                               crossNodes.comm));
       } else {
+        device->rtc->sync();
         std::vector<MPI_Request> requests;
         int recvOfs = 0;
+        uint8_t *ownShare = nullptr;
         int recvCount = global.rayCounts[rankOf(hostIdx,gpuIdx)];
         for (int h=0;h<numHosts;h++) {
           MPI_Request req;
@@ -673,9 +960,14 @@ namespace BARNEY_NS {
           if (logQueues) 
             printf("xchg-intra r%i receiving %i from %i (q1->0)\n",
                    myGID,recvCount,rankOf(h,gpuIdx));
-          world.recv(rankOf(h,gpuIdx),0,
-                     buffers[0]+recvOfs,recvCount,req);
-          requests.push_back(req);
+          if (h == hostIdx)
+            ownShare = dst+recvOfs*bytesPerHit;
+          else {
+            world.recv(rankOf(h,gpuIdx),0,
+                       dst+recvOfs*bytesPerHit,
+                       int(recvCount*bytesPerHit),req);
+            requests.push_back(req);
+          }
           recvOfs += recvCount;
         }
 
@@ -687,18 +979,25 @@ namespace BARNEY_NS {
           if (logQueues) 
             printf("xchg-intra r%i sending %i to %i (q1->0)\n",
                    myGID,sendCount,rankOf(h,gpuIdx));
-          world.send(rankOf(h,gpuIdx),0,
-                     buffers[1]+sendOfs,sendCount,req);
-          requests.push_back(req);
+          if (h == hostIdx)
+            copyOwnShare(ownShare,src+sendOfs*bytesPerHit,
+                         int(sendCount*bytesPerHit));
+          else {
+            world.send(rankOf(h,gpuIdx),0,
+                       src+sendOfs*bytesPerHit,
+                       int(sendCount*bytesPerHit),req);
+            requests.push_back(req);
+          }
           sendOfs += sendCount;
         }
     
         BN_MPI_CALL(Waitall(requests.size(),requests.data(),MPI_STATUSES_IGNORE));
+        device->rtc->sync();
       }
       LEAVE(recvOfs,"exchangeHits_crossNodes");
     }
   
-    void TwoStage::reduceHits_crossNodes(bool needHitIDs)
+    void TwoStage::reduceHits_crossNodes(const HitBuffers &buffers)
     {
       ENTER();
       SetActiveGPU forDuration(device);
@@ -706,38 +1005,16 @@ namespace BARNEY_NS {
         = opt_mpi
         ? device->rayQueue->numActive
         : global.rayCounts[rankOf(hostIdx,gpuIdx)];
-      if (opt_mpi) {
-        if (logQueues) 
-          printf("r%i cross-reducing %i sets of %i hits (q0)\n",
-                 myGID,numHosts,numUniqueRaysThisGPU);
+      if (logQueues) 
+        printf("r%i cross-reducing %i sets of %i hits (q0)\n",
+               myGID,numHosts,numUniqueRaysThisGPU);
+      if (numUniqueRaysThisGPU > 0)
         __rtc_launch(device->rtc,
-                     reduceReceivedHitsKernel_crossNodes,
+                     reduceHits,
                      divRoundUp(numUniqueRaysThisGPU,128),128,
                      // args
-                     device->rayQueue->traceAndShadeReadQueue.rays,
-                     hitsOnly[0],
-                     numUniqueRaysThisGPU,
-                     numHosts);
-      } else {
-        if (logQueues) 
-          printf("r%i cross-reducing %i sets of %i hits (q0)\n",
-                 myGID,numHosts,numUniqueRaysThisGPU);
-        __rtc_launch(device->rtc,
-                     reduceReceivedHitsKernel_crossNodes,
-                     divRoundUp(numUniqueRaysThisGPU,128),128,
-                     // args
-                     device->rayQueue->traceAndShadeReadQueue.rays,
-                     hitsOnly[0],
-                     numUniqueRaysThisGPU,
-                     numHosts);
-      }
-      if (needHitIDs)
-        __rtc_launch(device->rtc,
-                     reduceHitIDs,
-                     divRoundUp(numUniqueRaysThisGPU,128),128,
-                     // args
-                     device->rayQueue->traceAndShadeReadQueue.hitIDs,
-                     (const HitIDs *)hitIDsOnly[0],
+                     buffers.hits,
+                     buffers.hitIDs,
                      numUniqueRaysThisGPU,
                      numHosts);
       device->rtc->sync();

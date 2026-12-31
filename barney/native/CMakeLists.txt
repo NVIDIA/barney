@@ -170,6 +170,12 @@ if (BARNEY_MPI)
     common/MPIWrappers.h
     common/MPIWrappers.cpp
   )
+  if (BARNEY_TEST_GALAXY AND ${backend} STREQUAL "cuda")
+    list(APPEND MPI_SOURCES
+      globalTrace/Galaxy.h
+      globalTrace/Galaxy.cu
+    )
+  endif()
 else()
   set(MPI_SOURCES)
 endif()

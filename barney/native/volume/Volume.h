@@ -97,6 +97,9 @@ namespace BARNEY_NS {
         dd.principled = principled.getDD();
         dd.anisotropy = anisotropy;
         dd.scatteringAlbedo = scatteringAlbedo;
+        hitFeatures
+          = (principled.enabled && principled.emissionStrength > 0.f)
+          ? HIT_HAS_EMISSION : 0;
         return dd;
       }
 
@@ -144,6 +147,9 @@ namespace BARNEY_NS {
       float anisotropy = 0.0f;
       float scatteringAlbedo = 1.0f;
       bool needsMajorantRebuild = false;
+      /*! which HitFeatures hits in this volume can need, as of the
+          last getDD() */
+      uint32_t hitFeatures = 0;
       // DevGroup::SP const devices;
       int userID = 0;
     

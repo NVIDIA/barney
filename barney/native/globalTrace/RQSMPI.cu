@@ -15,10 +15,7 @@ namespace BARNEY_NS {
         context(context)
     {}
   
-    /*! forward rays (during global trace); returns if _after_ that
-      forward the rays need more tracing (true) or whether they're
-      done (false) */
-    bool RQSMPI::forwardRays(bool needHitIDs)
+    void RQSMPI::forwardRays(bool needHitIDs)
     {
       auto topo = context->topo; assert(topo);
       auto &workers = context->workers;
@@ -31,13 +28,6 @@ namespace BARNEY_NS {
                   << " -----------" << std::endl;
     
       context->syncCheckAll();
-      if (topo->islandSize() == 1) {
-        // do NOT copy or swap. rays are in trace queue, which is also
-        // the shade read queue, so nothing to do.
-        //
-        // no more trace rounds required: return false
-        return false;
-      }
 
       // ------------------------------------------------------------------
       // exchange how many we're going to send/recv
@@ -51,9 +41,11 @@ namespace BARNEY_NS {
         int sendWorkerLocal = pld.sendPartner->local;
         int recvWorkerRank  = pld.recvPartner->worker;
         int recvWorkerLocal = pld.recvPartner->local;
+        /* messages are tagged with the _receiving_ device's local ID */
+        int ourLocal        = pld.myDev->local;
 
         MPI_Request sendReq, recvReq;
-        numOutgoing[device->localRank()] = device->rayQueue->numActive;
+        numOutgoing[device->localRank()] = pld.numRays;
 
 
         if (FromEnv::logQueues) {
@@ -67,7 +59,7 @@ namespace BARNEY_NS {
         }
       
         workers.recv(recvWorkerRank,
-                     recvWorkerLocal,
+                     ourLocal,
                      &numIncoming[device->localRank()],1,recvReq);
         workers.send(sendWorkerRank,
                      sendWorkerLocal,
@@ -101,34 +93,47 @@ namespace BARNEY_NS {
         int sendWorkerRank  = pld.sendPartner->worker;
         int sendWorkerLocal = pld.sendPartner->local;
         int recvWorkerRank  = pld.recvPartner->worker;
-        int recvWorkerLocal = pld.recvPartner->local;
+        /* messages are tagged with the _receiving_ device's local ID */
+        int ourLocal        = pld.myDev->local;
 
-        numOutgoing[device->localRank()] = device->rayQueue->numActive;
+        numOutgoing[device->localRank()] = pld.numRays;
         if (FromEnv::logQueues)
           std::cout << context->myRank() << ": numOutgoing[" << device->localRank()
-                    << "] = " << device->rayQueue->numActive << std::endl;
+                    << "] = " << pld.numRays << std::endl;
         MPI_Request sendReq, recvReq;
         workers.recv(recvWorkerRank,
-                     recvWorkerLocal,
-                     device->rayQueue->receiveAndShadeWriteQueue.rays,
+                     ourLocal,
+                     device->rayQueue->emitRays,
                      numIncoming[device->localRank()],
                      recvReq);
         workers.send(sendWorkerRank,
                      sendWorkerLocal,
-                     device->rayQueue->traceAndShadeReadQueue.rays,
+                     pld.rays,
                      numOutgoing[device->localRank()],
+                     sendReq);
+        allRequests.push_back(sendReq);
+        allRequests.push_back(recvReq);
+        workers.recv(recvWorkerRank,
+                     ourLocal,
+                     pld.recvHits.data,
+                     numIncoming[device->localRank()]*pld.recvHits.stride,
+                     recvReq);
+        workers.send(sendWorkerRank,
+                     sendWorkerLocal,
+                     pld.hits.data,
+                     numOutgoing[device->localRank()]*pld.hits.stride,
                      sendReq);
         allRequests.push_back(sendReq);
         allRequests.push_back(recvReq);
         if (needHitIDs) {
           workers.recv(recvWorkerRank,
-                       recvWorkerLocal,
-                       device->rayQueue->receiveAndShadeWriteQueue.hitIDs,
+                       ourLocal,
+                       pld.recvHitIDs,
                        numIncoming[device->localRank()],
                        recvReq);
           workers.send(sendWorkerRank,
                        sendWorkerLocal,
-                       device->rayQueue->traceAndShadeReadQueue.hitIDs,
+                       pld.hitIDs,
                        numOutgoing[device->localRank()],
                        sendReq);
           allRequests.push_back(sendReq);
@@ -142,17 +147,8 @@ namespace BARNEY_NS {
         std::cout << "bn(" << context->myRank() << ") after 2nd waitall" << std::endl; 
       allRequests.clear();
 
-      // ------------------------------------------------------------------
-      // now all rays should be exchanged -- swap queues
-      // ------------------------------------------------------------------
-      for (auto device : context->devices) {
-        device->rayQueue->swapAfterCycle(numTimesForwarded  % topo->islandSize(),
-                                         topo->islandSize());
-        device->rayQueue->numActive = numIncoming[device->localRank()];
-      }
-
-      ++numTimesForwarded;
-      return (numTimesForwarded % topo->islandSize()) != 0;
+      for (auto device : context->devices)
+        getPLD(device)->numRecv = numIncoming[device->localRank()];
     }
 
   }

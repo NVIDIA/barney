@@ -17,6 +17,8 @@ namespace BARNEY_NS {
     struct DeviceMaterial;
     struct HostMaterial;
     struct Group;
+    struct Geometry;
+    struct Volume;
     
     /*! the rendering/path racing related part of a model that describes
       global render settings like light sources, background, envmap,
@@ -86,7 +88,34 @@ namespace BARNEY_NS {
         if (!instanceGroup) return 0;
         return rtc::getAccelHandle(instanceGroup);
       }
+
+      /*! whether all geometries in this world have opaque materials */
+      bool allMaterialsOpaque() const;
+
+      /*! which HitFeatures any hit in this world can need */
+      uint32_t getHitFeatures() const;
       
+      /*! all (different) geometries in the instanced groups, as of the
+          last build() */
+      std::vector<std::shared_ptr<Geometry>> uniqueGeoms;
+      /*! same for volumes */
+      std::vector<std::shared_ptr<Volume>>   uniqueVolumes;
+      
+#if BARNEY_GALAXY
+      /*! set whenever this world's instance group (tlas) changes -
+          ie, gets rebuilt, refit, or freed; the 'galaxy' global
+          trace then has to re-exchange all ranks' world bounds. the
+          galaxy code clears this once it has done that */
+      bool  galaxy_dirty = true;
+      /*! world-space bounds of all instances, computed from the
+          instanced groups' bounds whenever the tlas changes.
+          whole-wave instances are not (yet) included */
+      box3f bounds;
+      /*! recompute 'bounds' from the current instances, and mark the
+          world as galaxy_dirty */
+      void updateGalaxyBounds();
+#endif
+
       PODData::SP instanceAttributes[5];
       PODData::SP instanceUserIDs;
       

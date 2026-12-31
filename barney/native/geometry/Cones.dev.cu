@@ -59,7 +59,7 @@ namespace BARNEY_NS {
       static inline __rtc_device
       void intersect(rtc::TraceInterface &ti)
       {
-        Ray &ray    = *(Ray*)ti.getPRD();
+        MergedRay &ray    = *(MergedRay*)ti.getPRD();
         const auto &self
           = *(Cones::DD*)ti.getProgramData();
         const int primID = ti.getPrimitiveIndex();
@@ -142,22 +142,8 @@ namespace BARNEY_NS {
               material.setHit(ray,hitData,world.samplers,ray.dbg());
 
               // write hit IDs for AOV channels
-              if (globals.hitIDs) {
-                const int rayID
-                  = ti.getLaunchIndex().x
-                  + ti.getLaunchDims().x
-                  * ti.getLaunchIndex().y;
-                /* keep closest (ID-pass) hit only, and record its depth */
-                if (hitData.t < globals.hitIDs[rayID].depth) {
-                  globals.hitIDs[rayID].primID = primID;
-                  globals.hitIDs[rayID].instID
-                    = world.instIDToUserInstID
-                    ? world.instIDToUserInstID[instID]
-                    : instID;
-                  globals.hitIDs[rayID].objID  = self.userID;
-                  globals.hitIDs[rayID].depth  = hitData.t;
-                }
-              }
+              OptixGlobals::recordHitIDs(globals,ray,ti,
+                                         primID,instID,self.userID);
           
               // .... and let optix know we did have a hit.
               ti.reportIntersection(hitData.t, 0);
@@ -192,22 +178,8 @@ namespace BARNEY_NS {
               material.setHit(ray,hitData,world.samplers,ray.dbg());
 
               // write hit IDs for AOV channels
-              if (globals.hitIDs) {
-                const int rayID
-                  = ti.getLaunchIndex().x
-                  + ti.getLaunchDims().x
-                  * ti.getLaunchIndex().y;
-                /* keep closest (ID-pass) hit only, and record its depth */
-                if (hitData.t < globals.hitIDs[rayID].depth) {
-                  globals.hitIDs[rayID].primID = primID;
-                  globals.hitIDs[rayID].instID
-                    = world.instIDToUserInstID
-                    ? world.instIDToUserInstID[instID]
-                    : instID;
-                  globals.hitIDs[rayID].objID  = self.userID;
-                  globals.hitIDs[rayID].depth  = hitData.t;
-                }
-              }
+              OptixGlobals::recordHitIDs(globals,ray,ti,
+                                         primID,instID,self.userID);
           
               // .... and let optix know we did have a hit.
               ti.reportIntersection(hitData.t, 0);
@@ -258,22 +230,8 @@ namespace BARNEY_NS {
           material.setHit(ray,hitData,world.samplers,ray.dbg());
 
           // write hit IDs for AOV channels
-          if (globals.hitIDs) {
-            const int rayID
-              = ti.getLaunchIndex().x
-              + ti.getLaunchDims().x
-              * ti.getLaunchIndex().y;
-            /* keep closest (ID-pass) hit only, and record its depth */
-            if (hitData.t < globals.hitIDs[rayID].depth) {
-              globals.hitIDs[rayID].primID = primID;
-              globals.hitIDs[rayID].instID
-                = world.instIDToUserInstID
-                ? world.instIDToUserInstID[instID]
-                : instID;
-              globals.hitIDs[rayID].objID  = self.userID;
-              globals.hitIDs[rayID].depth  = hitData.t;
-            }
-          }
+          OptixGlobals::recordHitIDs(globals,ray,ti,
+                                     primID,instID,self.userID);
         
           // .... and let optix know we did have a hit.
           ti.reportIntersection(hitData.t, 0);

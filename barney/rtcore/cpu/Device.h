@@ -162,6 +162,8 @@ namespace BARNEY_NS {
     };
 
     int physicalDeviceCount();
+    /*! nothing to activate on the cpu */
+    inline bool activateGPU(int gpuID) { return true; }
     /*! returns why this backend cannot be used on this machine, or an
         empty string if no such problem is known */
     inline std::string unusableReason() { return ""; }

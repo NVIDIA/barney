@@ -11,6 +11,7 @@
 #include "native/Group.h"
 #include "native/light/Light.h"
 #include "native/common/InstanceTransform.h"
+#include <set>
 
 namespace BARNEY_NS {
   namespace native {
@@ -218,6 +219,9 @@ namespace BARNEY_NS {
         device->rtc->freeGroup(instanceGroup);
         instanceGroup = 0;
       }
+#if BARNEY_GALAXY
+      updateGalaxyBounds();
+#endif
     }
 
     void World::setInstanceAttributes(const std::string &which,
@@ -370,6 +374,9 @@ namespace BARNEY_NS {
       
       instanceGroup->setTransforms(rtcTransforms);
       instanceGroup->refitAccel();
+#if BARNEY_GALAXY
+      updateGalaxyBounds();
+#endif
     }
 
     void World::updateWholeWaveInstances()
@@ -385,6 +392,24 @@ namespace BARNEY_NS {
       }
     }
     
+    bool World::allMaterialsOpaque() const
+    {
+      for (auto &geom : uniqueGeoms)
+        if (!geom->getMaterial()->isOpaque())
+          return false;
+      return true;
+    }
+    
+    uint32_t World::getHitFeatures() const
+    {
+      uint32_t features = 0;
+      for (auto &geom : uniqueGeoms)
+        features |= geom->getMaterial()->hitFeatures;
+      for (auto &volume : uniqueVolumes)
+        features |= volume->hitFeatures;
+      return features;
+    }
+
     void World::build()
     {
       // Keep light extraction identical to transform-only updates.
@@ -409,7 +434,37 @@ namespace BARNEY_NS {
                                            rtcTransforms);
       if (instanceGroup)
         instanceGroup->buildAccel();
+
+      uniqueGeoms.clear();
+      uniqueVolumes.clear();
+      std::set<Object *> alreadyDone;
+      for (auto &group : instances.groups) {
+        if (!group || !alreadyDone.insert(group.get()).second) continue;
+        for (auto &geom : group->geoms)
+          if (geom && alreadyDone.insert(geom.get()).second)
+            uniqueGeoms.push_back(geom);
+        for (auto &volume : group->volumes)
+          if (volume && alreadyDone.insert(volume.get()).second)
+            uniqueVolumes.push_back(volume);
+      }
+#if BARNEY_GALAXY
+      updateGalaxyBounds();
+#endif
     }
+
+#if BARNEY_GALAXY
+    void World::updateGalaxyBounds()
+    {
+      bounds = box3f();
+      for (int i=0;i<(int)instances.groups.size();i++) {
+        Group *group = instances.groups[i].get();
+        if (!group || group->bounds.empty())
+          continue;
+        bounds.extend(xfmBounds(instances.xfms[i],group->bounds));
+      }
+      galaxy_dirty = true;
+    }
+#endif
     
   } // ::BARNEY_NS::native
 } // ::BARNEY_NS

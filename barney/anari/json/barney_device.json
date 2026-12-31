@@ -64,7 +64,7 @@
           ],
           "tags": [],
           "default": true,
-          "description": "whether the light can be directly seen; a background set on the renderer takes precedence for primary rays"
+          "description": "whether primary rays see the env map instead of the background; illumination and reflections are not affected"
         }
       ]
     },

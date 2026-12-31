@@ -15,10 +15,7 @@ namespace BARNEY_NS {
     {
       RQSLocal(Context *context);
     
-      /*! forward rays (during global trace); returns if _after_ that
-        forward the rays need more tracing (true) or whether they're
-        done (false) */
-      bool forwardRays(bool needHitIDs) override;
+      void forwardRays(bool needHitIDs) override;
     };
 
   }

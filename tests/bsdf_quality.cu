@@ -80,8 +80,9 @@ inline __rtc_device void setup(packedBSDF::Lambertian &b, Parameters p)
 {
   b.albedo = rtc::float3(p.color.x,p.color.y,p.color.z);
 }
-inline __rtc_device void setup(packedBSDF::PhysicallyBased &b, Parameters p)
+inline __rtc_device void setup(packedBSDF::PhysicallyBased &out, Parameters p)
 {
+  packedBSDF::PhysicallyBasedParameters b;
   b.setDefaults();
   b.baseColor = p.color;
   b.normal = p.normal;
@@ -94,6 +95,7 @@ inline __rtc_device void setup(packedBSDF::PhysicallyBased &b, Parameters p)
   b.clearcoatRoughness = .5f;
   b.transmission = p.transmission;
   b.ior = p.ior;
+  out = packedBSDF::PhysicallyBased(b);
 }
 inline __rtc_device void setup(packedBSDF::NVisii &b, Parameters p)
 {
@@ -120,7 +122,7 @@ __rtc_global void mediumTransitions(const rtc::ComputeInterface &ci, int *out)
   const vec3f normal = variant ? -z : z;
   World::DD world{};
   Renderer::DD renderer{};
-  Ray ray{}, shadow{};
+  MergedRay ray{}, shadow{};
   PathState state{}, shadowState{};
   state.throughput = vec3f(1.f);
   vec3f fragment(0.f);
@@ -334,7 +336,7 @@ __rtc_global void directLighting(const rtc::ComputeInterface &ci, Parameters p,
   packedBSDF::PhysicallyBased b;
   setup(b,p);
   const EvalRes e = b.evalProjected(p.dg,vec3f(0,0,1),false);
-  Ray ray;
+  MergedRay ray;
   PathState state{};
   makeShadowRay(ray,state,
                 directLightContribution(vec3f(1.f),e,vec3f(radiance),
@@ -752,7 +754,9 @@ void tiltedNormals(rtc::Device *device)
     for (int lobe = 0; lobe < 2; ++lobe) {
       vec3f original = lobe == 1 && dot(test.p.coatNormal,test.p.coatNormal) > 0.f
           ? test.p.coatNormal : test.p.normal;
-      original = normalize((vec3f)to_half(original));
+      PackedNormal packed;
+      packed = original;
+      original = packed;
       if (dot(test.p.dg.geometricNormal,test.p.dg.shadingNormal) < 0.f)
         original = -original;
       const vec3f view = test.p.dg.wo, ng = test.p.dg.geometricNormal;

@@ -54,6 +54,7 @@ namespace BARNEY_NS {
       vec3f allReduceMax(vec3f value) const;
       vec3f allReduceMin(vec3f value) const;
       int   allReduceAdd(int value) const;
+      uint32_t allReduceOr(uint32_t value) const;
       float allReduceAdd(float value) const;
       void barrier() const;
 

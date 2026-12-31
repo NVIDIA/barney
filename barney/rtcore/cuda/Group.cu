@@ -32,6 +32,18 @@ namespace BARNEY_NS {
         BARNEY_CUDA_CALL_NOTHROW(Free(bvhNodes));
     }
 
+    box3f Group::getBounds() const
+    {
+      box3f bounds;
+      if (!bvhNodes)
+        return bounds;
+      SetActiveGPU forDuration(device);
+      cuBQL::bvh3f::Node root;
+      BARNEY_CUDA_CALL(Memcpy(&root,bvhNodes,sizeof(root),cudaMemcpyDefault));
+      (cuBQL::box3f&)bounds = root.bounds;
+      return bounds;
+    }
+
     InstanceGroup::InstanceGroup(Device *device,
                                  const std::vector<Group *>  &groups,
                                  const std::vector<int>      &instanceIDs,
@@ -164,9 +176,15 @@ namespace BARNEY_NS {
         if (((GeomGroup*)group)->numPrims > 0) anyPrims = true;
       int numInstances = anyPrims ? (int)groups.size() : 0;
       std::vector<InstanceRecord> h_instances(numInstances);
+      allWide = numInstances > 0;
       for (int instID=0;instID<numInstances;instID++) {
         auto &inst = h_instances[instID];
         inst.group = ((GeomGroup*)groups[instID])->getRecord();
+        // (empty groups don't end up in the bvh, see
+        // computeInstanceBounds())
+        if (((GeomGroup*)groups[instID])->numPrims > 0
+            && !inst.group.wideNodes)
+          allWide = false;
         inst.worldToObjectXfm = rcp(xfms[instID]);
         inst.objectToWorldXfm = xfms[instID];
         inst.ID = instanceIDs.empty()?instID:instanceIDs[instID];
@@ -306,8 +324,42 @@ namespace BARNEY_NS {
       return d_nodes;
     }
     
+    __global__
+    void gatherTriangles(float4 *triangles,
+                         const GeomGroup::Prim *prims,
+                         int numPrims,
+                         const uint8_t *sbt,
+                         size_t sbtEntrySize)
+    {
+      const int tid = threadIdx.x+blockIdx.x*blockDim.x;
+      if (tid >= numPrims) return;
+      const GeomGroup::Prim prim = prims[tid];
+      const Geom::SBTHeader *header
+        = (const Geom::SBTHeader *)(sbt + prim.geomID*sbtEntrySize);
+      const vec3i idx = header->triangles.indices[prim.primID];
+      const vec3f v0 = header->triangles.vertices[idx.x];
+      const vec3f e1 = header->triangles.vertices[idx.y] - v0;
+      const vec3f e2 = header->triangles.vertices[idx.z] - v0;
+      triangles[3*tid+0] = make_float4(v0.x,v0.y,v0.z,0.f);
+      triangles[3*tid+1] = make_float4(e1.x,e1.y,e1.z,0.f);
+      triangles[3*tid+2] = make_float4(e2.x,e2.y,e2.z,0.f);
+    }
+
+    TrianglesGeomGroup::~TrianglesGeomGroup()
+    { freeWide(); }
+
+    void TrianglesGeomGroup::freeWide()
+    {
+      SetActiveGPU forDuration(device);
+      if (wideNodes) BARNEY_CUDA_CALL_NOTHROW(Free(wideNodes));
+      if (triangles) BARNEY_CUDA_CALL_NOTHROW(Free(triangles));
+      wideNodes = 0;
+      triangles = 0;
+    }
+    
     void TrianglesGeomGroup::buildAccel() 
     {
+      freeWide();
       BARNEY_CUDA_SYNC_CHECK();
       SetActiveGPU forDuration(device);
 
@@ -444,7 +496,11 @@ namespace BARNEY_NS {
       delete[] bvh.nodes; bvh.nodes = d_nodes;
       delete[] bvh.primIDs; bvh.primIDs = d_primIDs;
 #else
-      buildConfig.maxAllowedLeafSize = 4;
+      // the 4-wide BVH prefers smaller leaves (it merges them where that
+      // pays off)
+      buildConfig.maxAllowedLeafSize = device->useWideBVH ? 2 : 4;
+      if (device->useWideBVH)
+        buildConfig.makeLeafThreshold = 2;
       cuBQL::DeviceMemoryResource memResource;
 
       BARNEY_CUDA_SYNC_CHECK();
@@ -484,6 +540,19 @@ namespace BARNEY_NS {
 
       BARNEY_CUDA_CALL(Free(bvh.primIDs));
       bvh.primIDs = 0;
+
+      // ------------------------------------------------------------------
+      // build the 4-wide bvh, and the triangles its leaves refer to
+      // ------------------------------------------------------------------
+      if (device->useWideBVH)
+        wideNodes = buildWideBVH(device,bvh.nodes,bvh.numNodes);
+      if (wideNodes) {
+        BARNEY_CUDA_CALL(Malloc((void**)&triangles,
+                                (size_t)numPrims*3*sizeof(float4)));
+        gatherTriangles<<<divRoundUp(numPrims,128),128,0,device->stream>>>
+          (triangles,prims,numPrims,sbt,sbtEntrySize);
+        device->sync();
+      }
     }
     
 
@@ -678,6 +747,8 @@ namespace BARNEY_NS {
       record.sbt = sbt;
       record.prims = prims;
       record.bvhNodes = bvhNodes;
+      record.wideNodes = wideNodes;
+      record.triangles = triangles;
       return record;
     }
     
@@ -689,6 +760,8 @@ namespace BARNEY_NS {
       record.sbt = sbt;
       record.prims = prims;
       record.bvhNodes = bvhNodes;
+      record.wideNodes = 0;
+      record.triangles = 0;
       return record;
     }
 

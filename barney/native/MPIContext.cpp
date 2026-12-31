@@ -9,6 +9,8 @@
 #include "barney/native/globalTrace/RQSMPI.h"
 #include "barney/native/globalTrace/All2all.h"
 #include "barney/native/globalTrace/TwoStage.h"
+#include "barney/native/globalTrace/Galaxy.h"
+#include "barney/native/render/World.h"
 
 #if 0
 # define LOG_API_ENTRY std::cout << OWL_TERMINAL_BLUE << "#bn: " << __FUNCTION__ << OWL_TERMINAL_DEFAULT << std::endl;
@@ -75,15 +77,35 @@ namespace BARNEY_NS {
       // do this before anything else gets to send any device data
       testDeviceMemoryMPI();
       
+      /* which method to use for tracing rays across all GPUs: whichever
+         one BARNEY_CONFIG explicitly asks for; else two-stage where
+         that is supported (it is the fastest one if there is more than
+         one GPU), and cycling everywhere else */
+      const char *method = nullptr;
       if (FromEnv::enabled("two-stage") || FromEnv::enabled("two_stage")) {
-        std::cout << "ENABLING TwoStage!" << std::endl;
+        method = "two-stage";
         globalTraceImpl = new TwoStage(this);
       } else if (FromEnv::enabled("all2all")) {
-        std::cout << "ENABLING ALL2ALL!" << std::endl;
+        method = "all2all";
         globalTraceImpl = new MPIAll2all(this);
-      } else {
+      } else if (FromEnv::enabled("cycling")) {
+        method = "cycling";
         globalTraceImpl = new RQSMPI(this);
+#if BARNEY_GALAXY
+      } else {
+        method = "galaxy";
+        globalTraceImpl = new Galaxy(this);
+#else
+      } else if (world.size > 1 && TwoStage::supports(*topo,world.size)) {
+        method = "two-stage (default)";
+        globalTraceImpl = new TwoStage(this);
+      } else {
+        method = "cycling (default)";
+        globalTraceImpl = new RQSMPI(this);
+#endif
       }
+      if (world.rank == 0)
+        std::cout << "#bn.mpi: global trace method: " << method << std::endl;
     }
   
     void MPIContext::testDeviceMemoryMPI()
@@ -170,11 +192,14 @@ namespace BARNEY_NS {
       return std::make_shared<DistFB>(this);
     }
 
-    /*! returns how many rays are active in all ray queues, across all
-      devices and, where applicable, across all ranks */
-    int MPIContext::numRaysActiveGlobally()
+    int MPIContext::maxAcrossAllRanks(int value)
     {
-      return workers.allReduceAdd(numRaysActiveLocally());
+      return workers.allReduceMax(value);
+    }
+
+    uint32_t MPIContext::orAcrossAllRanks(uint32_t value)
+    {
+      return workers.allReduceOr(value);
     }
 
   
@@ -191,6 +216,33 @@ namespace BARNEY_NS {
       if (lowest_accumID == 0 && fb->accumID != 0) {
         fb->resetAccumulation();
       }
+
+#if BARNEY_GALAXY
+      // ------------------------------------------------------------------
+      // galaxy: if any rank's world changed, have every rank tell
+      // every other rank its (new) world bounds
+      // ------------------------------------------------------------------
+      {
+        int anyDirtyHere = 0;
+        for (auto world : worlds)
+          if (world && world->galaxy_dirty) anyDirtyHere = 1;
+        const int anyDirty = workers.allReduceMax(anyDirtyHere);
+        if (anyDirty || (int)galaxyRankBounds.size() != workers.size) {
+          box3f ourBounds;
+          for (auto world : worlds)
+            if (world) ourBounds.extend(world->bounds);
+          galaxyRankBounds.resize(workers.size);
+          workers.allGather(galaxyRankBounds.data(),&ourBounds,
+                            1,sizeof(ourBounds));
+          for (auto world : worlds)
+            if (world) world->galaxy_dirty = false;
+          if (FromEnv::logConfig)
+            for (int r=0;r<workers.size;r++)
+              std::cout << "#bn.galaxy(" << workers.rank << "): bounds of rank "
+                        << r << " = " << galaxyRankBounds[r] << std::endl;
+        }
+      }
+#endif
   
       renderTiles(renderers,worlds,camera,fb);
       finalizeTiles(fb);

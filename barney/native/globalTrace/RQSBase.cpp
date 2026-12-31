@@ -85,20 +85,96 @@ namespace BARNEY_NS {
     }
 
 
+    RQSBase::~RQSBase()
+    {
+      freeBuffers();
+    }
+
+    void RQSBase::freeBuffers()
+    {
+      for (auto device : context->devices) {
+        SetActiveGPU forDuration(device);
+        auto pld = getPLD(device);
+        freeArray(device,pld->rays);
+        freeHits(device,pld->hits);
+        freeHits(device,pld->recvHits);
+        freeArray(device,pld->hitIDs);
+        freeArray(device,pld->recvHitIDs);
+      }
+    }
+
+    void RQSBase::allocBuffers(bool needHitIDs)
+    {
+      const bool haveToForward = context->topo->islandSize() > 1;
+      for (auto device : context->devices) {
+        SetActiveGPU forDuration(device);
+        auto pld = getPLD(device);
+        const int size = device->rayQueue->size;
+        if (!pld->rays) {
+          allocArray(device,pld->rays,size);
+          pld->hits = allocHits(device,size);
+          if (haveToForward)
+            pld->recvHits = allocHits(device,size);
+        }
+        if (needHitIDs && !pld->hitIDs) {
+          allocArray(device,pld->hitIDs,size);
+          if (haveToForward)
+            allocArray(device,pld->recvHitIDs,size);
+        }
+      }
+    }
+
     void RQSBase::traceRays(const std::vector<World *> &worlds,
                             uint32_t rngSeed,
                             bool needHitIDs)
     {
-      while (true) {
+      allocBuffers(needHitIDs);
+      for (auto device : context->devices) {
+        auto pld = getPLD(device);
+        std::swap(pld->rays,device->rayQueue->emitRays);
+        pld->numRays = device->rayQueue->numActive;
+      }
+      
+      const int numCycles = context->topo->islandSize();
+      for (int cycle=0;cycle<numCycles;cycle++) {
         if (FromEnv::logQueues) 
           std::cout << "----- glob-trace -> locally) "
                     << " -----------" << std::endl;
 
-        context->traceRaysLocally(worlds, rngSeed, needHitIDs);
-        const bool needMoreTracing = forwardRays(needHitIDs);
-        if (needMoreTracing)
-          continue;
-        break;
+        std::vector<Context::RaysToTrace> raysToTrace;
+        for (auto device : context->devices) {
+          auto pld = getPLD(device);
+          raysToTrace.push_back({pld->rays,pld->hits,
+                                 needHitIDs?pld->hitIDs:nullptr,
+                                 pld->numRays});
+        }
+        /* the first trace starts the rays' hits; all following ones
+           (after the rays got forwarded to the next device) continue
+           from the closest hit found so far */
+        context->traceRaysLocally(worlds,raysToTrace,rngSeed,
+                                  /*initHits*/cycle == 0);
+        if (numCycles == 1)
+          break;
+
+        /* note we also have to do this after the last cycle: that's
+           what gets the rays back to where they came from */
+        forwardRays(needHitIDs);
+        for (auto device : context->devices) {
+          auto pld = getPLD(device);
+          std::swap(pld->rays,device->rayQueue->emitRays);
+          std::swap(pld->hits,pld->recvHits);
+          if (needHitIDs)
+            std::swap(pld->hitIDs,pld->recvHitIDs);
+          pld->numRays = pld->numRecv;
+        }
+      }
+
+      for (auto device : context->devices) {
+        auto pld = getPLD(device);
+        assert(pld->numRays == device->rayQueue->numActive);
+        device->rayQueue->traced = {
+          pld->rays, pld->hits, needHitIDs?pld->hitIDs:nullptr
+        };
       }
     } 
 

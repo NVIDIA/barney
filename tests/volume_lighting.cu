@@ -70,7 +70,7 @@ __rtc_global void evaluate(const rtc::ComputeInterface &ci,
     world.numQuadLights = 1;
     world.quadLights = &area;
   }
-  Ray ray{}, shadow{};
+  MergedRay ray{}, shadow{};
   shadow.tMax = -1.f;
   ray.dir = vec3f(0,0,-1);
   ray.rngSeed.seed(i,0x197u);
@@ -82,13 +82,14 @@ __rtc_global void evaluate(const rtc::ComputeInterface &ci,
     matte.albedo = rtc::float3(tint.x,tint.y,tint.z);
     ray.setHit(vec3f(0.f),vec3f(0,0,1),1.f,matte,vec3f(0,0,1));
   } else if (p.phase == MIXED_SURFACE) {
-    packedBSDF::PhysicallyBased roughDielectric;
+    packedBSDF::PhysicallyBasedParameters roughDielectric;
     roughDielectric.setDefaults();
     roughDielectric.baseColor = tint;
     roughDielectric.metallic = 0.f;
     roughDielectric.specular = 1.f;
     roughDielectric.roughness = .5f;
-    ray.setHit(vec3f(0.f),vec3f(0,0,1),1.f,roughDielectric,vec3f(0,0,1));
+    ray.setHit(vec3f(0.f),vec3f(0,0,1),1.f,
+               packedBSDF::PhysicallyBased(roughDielectric),vec3f(0,0,1));
   } else {
     ray.setVolumeHitWithEmission(vec3f(0.f),1.f,tint,p.g,1.f,
         p.emissive ? vec3f(.25f,.5f,1.f) : vec3f(0.f));
@@ -108,7 +109,7 @@ __rtc_global void evaluate(const rtc::ComputeInterface &ci,
   r.lightDirection = shadow.dir;
   r.scatterDirection = ray.dir;
   r.shadowMIS = shadowState.misWeight;
-  Ray unused{};
+  MergedRay unused{};
   unused.tMax = -1.f;
   PathState unusedState{};
   // Synthesize unoccluded visibility/misses, but use the real integrator to

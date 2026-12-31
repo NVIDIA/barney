@@ -8,32 +8,81 @@
 #include "native/render/AdjustNormalForView.h"
 #include "native/render/HitAttributes.h"
 #include "native/common/half.h"
+#include "native/common/PackedNormal.h"
 #include <limits>
 
 namespace BARNEY_NS {
   namespace native {
     namespace packedBSDF {
-      struct PhysicallyBasedShadingState {
-        PhysicallyBasedShadingState() = default;
+      /*! parameters of the glTF-style material model, as (possibly
+          textured) material parameters have them. PhysicallyBased
+          then only stores what evaluating the BSDF requires. */
+      struct PhysicallyBasedParameters {
+        inline __rtc_device void setDefaults()
+        {
+          baseColor = vec3f(1.0f, 1.0f, 1.0f);
+          metallic = 1.0f;
+          roughness = 1.0f;
+          normal = vec3f(0.0f, 0.0f, 1.0f);
+          emissive = vec3f(0.0f, 0.0f, 0.0f);
+          occlusion = 1.0f;
+          specular = 0.0f;
+          specularColor = vec3f(1.0f, 1.0f, 1.0f);
+          clearcoat = 0.0f;
+          clearcoatRoughness = 0.0f;
+          clearcoatNormal = vec3f(0.0f, 0.0f, 1.0f);
+          transmission = 0.0f;
+          ior = 1.5f;
+          thickness = 0.0f;
+          attenuationDistance = std::numeric_limits<float>::infinity();
+          attenuationColor = vec3f(1.0f, 1.0f, 1.0f);
+          sheenColor = vec3f(0.0f, 0.0f, 0.0f);
+          sheenRoughness = 0.0f;
+          iridescence = 0.0f;
+          iridescenceIor = 1.3f;
+          iridescenceThickness = 0.0f;
+        }
 
-        rtc::float3 baseColor;
-        rtc::float3 normal;
+        vec3f baseColor;
+        vec3f normal;
         float metallic;
         float roughness;
         float transmission;
         float ior;
-        rtc::float3 emissive;
+        vec3f emissive;
 
         float occlusion;
         float specular;
-        rtc::float3 specularColor;
+        vec3f specularColor;
         float clearcoat;
         float clearcoatRoughness;
-        rtc::float3 clearcoatNormal;
+        vec3f clearcoatNormal;
         float thickness;
         float attenuationDistance;
-        rtc::float3 attenuationColor;
-        rtc::float3 sheenColor;
+        vec3f attenuationColor;
+        vec3f sheenColor;
+        float sheenRoughness;
+        float iridescence;
+        float iridescenceIor;
+        float iridescenceThickness;
+      };
+
+      /*! unpacked version of PhysicallyBased, that the eval/pdf/scatter
+          math operates on */
+      struct PhysicallyBasedShadingState {
+        PhysicallyBasedShadingState() = default;
+
+        vec3f diffuseColor;
+        vec3f F0;
+        float F90;
+        float roughness;
+        vec3f normal;
+        vec3f transmissionFilter;
+        float ior;
+        float clearcoat;
+        float clearcoatRoughness;
+        vec3f clearcoatNormal;
+        vec3f sheenColor;
         float sheenRoughness;
         float iridescence;
         float iridescenceIor;
@@ -140,7 +189,7 @@ namespace BARNEY_NS {
 
         inline __rtc_device vec3f
 
-        computeVolumeTransmission(const PhysicallyBasedShadingState *state)
+        computeVolumeTransmission(const PhysicallyBasedParameters *state)
         {
           if (!(state->thickness > 0.0f && state->attenuationDistance > 0.0f
                 && isfinite(state->attenuationDistance)))
@@ -154,7 +203,7 @@ namespace BARNEY_NS {
 
         inline __rtc_device vec3f
 
-        computeTransmissionFilter(const PhysicallyBasedShadingState *state)
+        computeTransmissionFilter(const PhysicallyBasedParameters *state)
         {
           const float transmission =
             fmaxf(0.0f, (1.0f - state->metallic) * state->transmission);
@@ -366,29 +415,38 @@ namespace BARNEY_NS {
         }
 
         inline __rtc_device vec3f
-        computeDielectricF0(const PhysicallyBasedShadingState *state, float eta)
+        computeDielectricF0(const PhysicallyBasedParameters *state)
         {
+          // same from either side of the surface, ie, for eta and 1/eta
           // KHR_materials_specular: `specular` scales the dielectric reflection,
           // so the ANARI default specular = 0 yields a pure-diffuse dielectric.
-          const float iorF0 = pow2((1.0f - eta) / (1.0f + eta));
-          return min(vec3f(iorF0) * rtc::load(state->specularColor),
+          const float iorF0 = pow2((1.0f - state->ior)
+                                   / (1.0f + state->ior));
+          return min(vec3f(iorF0) * state->specularColor,
                      vec3f(1.0f))
             * state->specular;
         }
 
         inline __rtc_device vec3f
-        computeF0(const PhysicallyBasedShadingState *state, float eta)
+        computeF0(const PhysicallyBasedParameters *state)
         {
-          return mix(computeDielectricF0(state, eta),
-                     rtc::load(state->baseColor),
+          return mix(computeDielectricF0(state),
+                     state->baseColor,
                      state->metallic);
         }
 
-        inline __rtc_device vec3f
-        computeF90(const PhysicallyBasedShadingState *state)
+        inline __rtc_device float
+        computeF90(const PhysicallyBasedParameters *state)
         {
-          return mix(vec3f(state->ior == 1.f ? 0.f : state->specular),
-                     vec3f(1.0f), state->metallic);
+          const float dielectric = state->ior == 1.f ? 0.f : state->specular;
+          return dielectric + (1.f - dielectric) * state->metallic;
+        }
+
+        inline __rtc_device vec3f
+        computeDiffuseColor(const PhysicallyBasedParameters *state)
+        {
+          return state->baseColor * (1.f - state->metallic)
+            * (1.f - state->transmission) * state->occlusion;
         }
 
         inline __rtc_device vec3f schlickFresnel(vec3f F0, vec3f F90, float VdotH)
@@ -452,10 +510,10 @@ namespace BARNEY_NS {
           if (!(VdotH > 0.f) || (!reflection && !(LdotH < 0.f)))
             return EvalRes::zero();
 
-          const vec3f F0 = computeF0(state, eta);
-          const vec3f F90 = computeF90(state);
+          const vec3f F0 = state->F0;
+          const vec3f F90 = vec3f(state->F90);
           const vec3f Fv = evalFresnelWithIridescence(state, F0, F90, NdotV);
-          const vec3f transmissionFilter = computeTransmissionFilter(state);
+          const vec3f transmissionFilter = state->transmissionFilter;
           vec3f Fh = evalFresnelWithIridescence(state, F0, F90, VdotH);
           const vec3f Ltrans = refract(neg(V), H, eta);
           // Sampling folds all transmission energy into reflection at TIR.
@@ -476,11 +534,8 @@ namespace BARNEY_NS {
           // weight in sync with scatter().
           const float diffSelW =
             fmaxf(luminance(max(vec3f(1.f) - Fv, vec3f(0.f))
-                            * rtc::load(state->baseColor)
-                            * (1.f - state->metallic)
-                            * (1.f - state->transmission)
-                            * state->occlusion), 0.f)
-            + fmaxf(luminance(rtc::load(state->sheenColor)), 0.f);
+                            * state->diffuseColor), 0.f)
+            + fmaxf(luminance(state->sheenColor), 0.f);
           const float baseSel = specSelW + diffSelW;
 
           EvalRes result;
@@ -502,16 +557,14 @@ namespace BARNEY_NS {
               result.pdf = result.diffusePdf
                 + pSpec * reflectGivenSpec * D * G1 / (4.f * nv);
               const vec3f Fdiff = evalFresnelWithIridescence(state, F0, F90, nv);
-              const vec3f diffuseColor =
-                mix(rtc::load(state->baseColor), vec3f(0.f), state->metallic);
-              result.value = (vec3f(1.f) - Fdiff) * ONE_OVER_PI * diffuseColor
-                * state->occlusion * (1.f - state->transmission)
+              result.value = (vec3f(1.f) - Fdiff) * ONE_OVER_PI
+                * state->diffuseColor
                 + Fh * D * G2 / (4.f * nv * nl);
 
               if (state->sheenColor.x > 0.f || state->sheenColor.y > 0.f
                   || state->sheenColor.z > 0.f) {
                 const float alphaS = fmaxf(pow2(state->sheenRoughness), 1e-4f);
-                const vec3f sheenColor = rtc::load(state->sheenColor);
+                const vec3f sheenColor = state->sheenColor;
                 const float sheenComp = 1.f - 0.157f
                   * fmaxf(sheenColor.x, fmaxf(sheenColor.y, sheenColor.z));
                 result.value = result.value * sheenComp
@@ -579,98 +632,67 @@ namespace BARNEY_NS {
 
       // glTF-style physically-based material BSDF: diffuse + GGX specular
       // (metallic/roughness), plus clearcoat, sheen, iridescence and
-      // transmission lobes; see setDefaults() for the parameter set.
+      // transmission lobes; see PhysicallyBasedParameters for the
+      // parameter set.
       //
       // This struct rides in the ray payload (PackedBSDF::Data ->
-      // Ray::hitBSDF), so parameters are packed in half precision to keep
-      // the payload registers and traffic low; unpack() widens them into
-      // the float PhysicallyBasedShadingState the eval/pdf/scatter math
-      // runs on. `emissive` stays float so HDR emission is not clamped to
-      // the half range.
+      // MergedRay::hitBSDF), and gets sent over the network with every
+      // hit. So it stores values derived from the material parameters
+      // where that is smaller; is packed in half precision; and is split
+      // into a base part and optional ones (see HitFeatures), of which
+      // Hits only store what is actually used. Hits::load/store() depend
+      // on the exact order and size of these parts! `emissive` stays
+      // float so HDR emission is not clamped to the half range.
       struct PhysicallyBased {
         inline PhysicallyBased() = default;
+        inline __rtc_device PhysicallyBased(PhysicallyBasedParameters params);
 
-        rtc::float3 emissive;
-        vec3h baseColor;
-        vec3h normal;
-        half  metallic;
+        // ---- base part ----
+        /*! includes occlusion, and what metallic and transmission
+            leave for diffuse */
+        vec3h diffuseColor;
+        vec3h F0;
+        half  F90;
         half  roughness;
-        half  transmission;
+        // ---- HIT_HAS_MAPPED_NORMAL ----
+        PackedNormal normal;
+        // ---- HIT_HAS_TRANSMISSION ----
+        vec3h transmissionFilter;
         half  ior;
-
-        half  occlusion;
-        half  specular;
-        vec3h specularColor;
+        // ---- HIT_HAS_CLEARCOAT ----
         half  clearcoat;
         half  clearcoatRoughness;
-        vec3h clearcoatNormal;
-        half  thickness;
-        half  attenuationDistance;
-        vec3h attenuationColor;
+        PackedNormal clearcoatNormal;
+        // ---- HIT_HAS_SHEEN ----
         vec3h sheenColor;
         half  sheenRoughness;
+        // ---- HIT_HAS_IRIDESCENCE ----
         half  iridescence;
         half  iridescenceIor;
         half  iridescenceThickness;
+        half  unused;
+        // ---- HIT_HAS_EMISSION ----
+        rtc::float3 emissive;
 
         inline __rtc_device PhysicallyBasedShadingState unpack() const
         {
           PhysicallyBasedShadingState st;
-          st.emissive = rtc::float3(emissive.x, emissive.y, emissive.z);
-          const vec3f bc = (vec3f)baseColor;
-          st.baseColor = rtc::float3(bc.x, bc.y, bc.z);
-          // Half packing changes length; GGX and its sampling frame require
-          // unit normals, especially when the specular lobe is very narrow.
-          const vec3f n = normalize((vec3f)normal);
-          st.normal = rtc::float3(n.x, n.y, n.z);
-          st.metallic = metallic;
-          st.roughness = roughness;
-          st.transmission = transmission;
-          st.ior = ior;
-          st.occlusion = occlusion;
-          st.specular = specular;
-          const vec3f sc = (vec3f)specularColor;
-          st.specularColor = rtc::float3(sc.x, sc.y, sc.z);
-          st.clearcoat = clearcoat;
-          st.clearcoatRoughness = clearcoatRoughness;
-          const vec3f ccn = normalize((vec3f)clearcoatNormal);
-          st.clearcoatNormal = rtc::float3(ccn.x, ccn.y, ccn.z);
-          st.thickness = thickness;
-          st.attenuationDistance = attenuationDistance;
-          const vec3f ac = (vec3f)attenuationColor;
-          st.attenuationColor = rtc::float3(ac.x, ac.y, ac.z);
-          const vec3f shc = (vec3f)sheenColor;
-          st.sheenColor = rtc::float3(shc.x, shc.y, shc.z);
-          st.sheenRoughness = sheenRoughness;
-          st.iridescence = iridescence;
-          st.iridescenceIor = iridescenceIor;
+          st.diffuseColor         = (vec3f)diffuseColor;
+          st.F0                   = (vec3f)F0;
+          st.F90                  = F90;
+          st.roughness            = roughness;
+          st.normal               = (vec3f)normal;
+          st.transmissionFilter   = (vec3f)transmissionFilter;
+          st.ior                  = ior;
+          st.clearcoat            = clearcoat;
+          st.clearcoatRoughness   = clearcoatRoughness;
+          st.clearcoatNormal      = (vec3f)clearcoatNormal;
+          st.sheenColor           = (vec3f)sheenColor;
+          st.sheenRoughness       = sheenRoughness;
+          st.iridescence          = iridescence;
+          st.iridescenceIor       = iridescenceIor;
           st.iridescenceThickness = iridescenceThickness;
           return st;
-        }
-
-        inline __rtc_device void setDefaults()
-        {
-          baseColor = vec3f(1.0f, 1.0f, 1.0f);
-          metallic = 1.0f;
-          roughness = 1.0f;
-          normal = vec3f(0.0f, 0.0f, 1.0f);
-          emissive = rtc::float3(0.0f, 0.0f, 0.0f);
-          occlusion = 1.0f;
-          specular = 0.0f;
-          specularColor = vec3f(1.0f, 1.0f, 1.0f);
-          clearcoat = 0.0f;
-          clearcoatRoughness = 0.0f;
-          clearcoatNormal = vec3f(0.0f, 0.0f, 1.0f);
-          transmission = 0.0f;
-          ior = 1.5f;
-          thickness = 0.0f;
-          attenuationDistance = std::numeric_limits<float>::infinity();
-          attenuationColor = vec3f(1.0f, 1.0f, 1.0f);
-          sheenColor = vec3f(0.0f, 0.0f, 0.0f);
-          sheenRoughness = 0.0f;
-          iridescence = 0.0f;
-          iridescenceIor = 1.3f;
-          iridescenceThickness = 0.0f;
         }
 
         struct ShadingNormals {
@@ -683,9 +705,9 @@ namespace BARNEY_NS {
             const PhysicallyBasedShadingState &state) const
         {
           const vec3f base = interaction.orientShadingNormal(
-              rtc::load(state.normal));
+              state.normal);
           const vec3f coat = interaction.orientShadingNormal(
-              rtc::load(state.clearcoatNormal));
+              state.clearcoatNormal);
           return {
             adjustNormalForView(interaction.geometricNormal, interaction.wo, base),
             adjustNormalForView(interaction.geometricNormal, interaction.wo, coat)
@@ -796,12 +818,11 @@ namespace BARNEY_NS {
           }
           const float NdotV = Vlocal.z;
 
-          const vec3f F0 = physicallybased::computeF0(&st, eta);
-          const vec3f F90 = physicallybased::computeF90(&st);
+          const vec3f F0 = st.F0;
+          const vec3f F90 = vec3f(st.F90);
           const vec3f Fv =
             physicallybased::evalFresnelWithIridescence(&st, F0, F90, NdotV);
-          const vec3f transmissionFilter =
-            physicallybased::computeTransmissionFilter(&st);
+          const vec3f transmissionFilter = st.transmissionFilter;
           const bool hasTransmission = luminance(transmissionFilter) > 0.0f;
 
           const float specSelW = fmaxf(luminance(Fv), 0.0f)
@@ -809,12 +830,11 @@ namespace BARNEY_NS {
                               * transmissionFilter),
                     0.0f);
           const vec3f diffuseEnergy = max(vec3f(1.0f) - Fv, vec3f(0.0f))
-            * rtc::load(st.baseColor) * (1.0f - st.metallic)
-            * (1.0f - st.transmission) * st.occlusion;
+            * st.diffuseColor;
           // Sheen is folded into the diffuse selection weight (see
           // pbrEvaluate); keep the two computations in sync.
           const float sheenSelW
-            = fmaxf(luminance(rtc::load(st.sheenColor)), 0.0f);
+            = fmaxf(luminance(st.sheenColor), 0.0f);
           const float diffSelW = fmaxf(luminance(diffuseEnergy), 0.0f)
             + sheenSelW;
           const float baseSel = specSelW + diffSelW;
@@ -888,6 +908,38 @@ namespace BARNEY_NS {
           }
         }
       };
+
+      static_assert(sizeof(PhysicallyBased) == 16*sizeof(uint32_t),
+                    "Hits::load/store() depend on this layout");
+
+#if RTC_DEVICE_CODE
+      inline __rtc_device
+      PhysicallyBased::PhysicallyBased(PhysicallyBasedParameters params)
+      {
+        // F0 and F90 have to match the ior that evaluation will use; in
+        // particular, regarding whether that is exactly 1.
+        ior       = params.ior;
+        params.ior = ior;
+        diffuseColor       = physicallybased::computeDiffuseColor(&params);
+        F0                 = physicallybased::computeF0(&params);
+        F90                = physicallybased::computeF90(&params);
+        roughness          = params.roughness;
+        normal             = params.normal;
+        transmissionFilter
+          = physicallybased::computeTransmissionFilter(&params);
+        clearcoat          = params.clearcoat;
+        clearcoatRoughness = params.clearcoatRoughness;
+        clearcoatNormal    = params.clearcoatNormal;
+        sheenColor         = params.sheenColor;
+        sheenRoughness     = params.sheenRoughness;
+        iridescence        = params.iridescence;
+        iridescenceIor     = params.iridescenceIor;
+        iridescenceThickness = params.iridescenceThickness;
+        unused             = 0.f;
+        emissive
+          = rtc::float3(params.emissive.x,params.emissive.y,params.emissive.z);
+      }
+#endif
     }
   }
 }

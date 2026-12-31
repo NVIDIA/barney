@@ -151,7 +151,7 @@ static const void * ANARI_LIGHT_hdri_visible_info(ANARIDataType paramType, int i
          }
       case 4: // description
          {
-            static const char *description = "whether the light can be directly seen; a background set on the renderer takes precedence for primary rays";
+            static const char *description = "whether primary rays see the env map instead of the background; illumination and reflections are not affected";
             return description;
          }
       default: return nullptr;

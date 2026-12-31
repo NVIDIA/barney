@@ -12,143 +12,78 @@ namespace BARNEY_NS {
     RayQueue::RayQueue(Device *device)
       : device(device)
     {
-      auto rtc = device->rtc;
-      h_numActive = (int*)rtc->allocHost(sizeof(int));
-
-      // resize(rayQueueSize);
+      h_counters
+        = (QueueCounters*)device->rtc->allocHost(sizeof(QueueCounters));
     }
     
     RayQueue::~RayQueue()
     {
-      auto rtc = device->rtc;
-      traceAndShadeReadQueue.free(rtc);
-      receiveAndShadeWriteQueue.free(rtc);
-      if (_d_nextWritePos) rtc->freeMem(_d_nextWritePos);
-      rtc->freeHost(h_numActive);
+      freeArray(device,emitRays);
+      freeArray(device,emitStates);
+      freeArray(device,tracedStates);
+      freeArray(device,d_counters);
+      device->rtc->freeHost(h_counters);
     }
 
-    void SingleQueue::alloc(rtc::Device *rtc, int size)
+    void RayQueue::alloc(int newSize)
     {
-      rays = (Ray *)rtc->allocMem(size*sizeof(Ray));
-      states = (PathState *)rtc->allocMem(size*sizeof(PathState));
-      hitIDs = (HitIDs *)rtc->allocMem(size*sizeof(HitIDs));
+      if (newSize == size) return;
+      
+      SetActiveGPU forDuration(device);
+      freeArray(device,emitRays);
+      freeArray(device,emitStates);
+      freeArray(device,tracedStates);
+      allocArray(device,emitRays,newSize);
+      allocArray(device,emitStates,newSize);
+      allocArray(device,tracedStates,newSize);
+      if (!d_counters)
+        allocArray(device,d_counters,1);
+      size = newSize;
     }
-  
-    void SingleQueue::free(rtc::Device *rtc)
-    {
-      if (rays) rtc->freeMem(rays);
-      if (hitIDs) rtc->freeMem(hitIDs);
-      if (states) rtc->freeMem(states);
-      rays   = 0;
-      hitIDs = 0;
-      states = 0;
-    }
-  
+    
     RayQueue::DD RayQueue::getDD() const
     {
       RayQueue::DD dd;
-
-      dd.currentGen.hitIDs
-        = traceAndShadeReadQueue.hitIDs;
-      dd.currentGen.rays
-        = traceAndShadeReadQueue.rays;
-      dd.currentGen.states
-        = traceAndShadeReadQueue.states;
-      dd.currentGen.numActive
-        = numActive;
-
-      dd.nextGen.rays
-        = receiveAndShadeWriteQueue.rays;
-      dd.nextGen.states
-        = receiveAndShadeWriteQueue.states;
-      dd.nextGen.pNumActive
-        = _d_nextWritePos;
-      
+      dd.rays          = traced.rays;
+      dd.hits          = traced.hits;
+      dd.hitIDs        = traced.hitIDs;
+      dd.states        = tracedStates;
+      dd.numRays       = numActive;
+      dd.emit.rays     = emitRays;
+      dd.emit.states   = emitStates;
+      dd.emit.counters = d_counters;
       return dd;
     }
 
-    int RayQueue::readNumActive()
+    void RayQueue::beginEmit()
+    {
+      SetActiveGPU forDuration(device);
+      std::swap(emitStates,tracedStates);
+      device->rtc->memsetAsync(d_counters,0,sizeof(QueueCounters));
+    }
+
+    void RayQueue::finishEmit()
     {
       SetActiveGPU forDuration(device);
       auto rtc = device->rtc;
-      rtc->copyAsync(h_numActive,_d_nextWritePos,sizeof(int));
+      rtc->copyAsync(h_counters,d_counters,sizeof(QueueCounters));
       rtc->sync();
-      numActive = *h_numActive;
+      numActive  = h_counters->numActive;
+      sumWeights = h_counters->sumWeights;
+      assert(numActive  <= size);
+      assert(sumWeights <= size);
       if (FromEnv::logQueues)
-        printf("#bn: ## ray queue read numactive %i\n",numActive);
-      return *h_numActive;
-    }
-    
-    /*! how many rays are active in the *READ* queue */
-    int RayQueue::numActiveRays() const
-    {
-      return numActive;
-    }
-    
-    void RayQueue::resetWriteQueue()
-    {
-      SetActiveGPU forDuration(device);
-      auto rtc = device->rtc;
-      rtc->memsetAsync(_d_nextWritePos,0,sizeof(int));
-      rtc->sync();
-    }
-    
-    void RayQueue::swapAfterGeneration()
-    {
-      if (FromEnv::logQueues)
-        printf("#bn(%i): ## ray queue swap (after generation)\n",
-               device->globalRank());
-      std::swap(receiveAndShadeWriteQueue.rays, traceAndShadeReadQueue.rays);
-      std::swap(receiveAndShadeWriteQueue.states, traceAndShadeReadQueue.states);
-      std::swap(receiveAndShadeWriteQueue.hitIDs, traceAndShadeReadQueue.hitIDs);
+        printf("#bn(%i): ## ray queue: shade emitted %i rays, weight %i\n",
+               device->globalRank(),numActive,sumWeights);
     }
 
-    void RayQueue::swapAfterCycle(int cycleID, int numCycles)
+    int RayQueue::numPrimaryRaysWeCanAdd(bool canBlend) const
     {
-      if (FromEnv::logQueues)
-        printf("#bn(%i): ## ray queue swap after cycle (cycle %i/%i)\n",
-               device->globalRank(),cycleID,numCycles);
-      std::swap(receiveAndShadeWriteQueue.rays, traceAndShadeReadQueue.rays);
-      std::swap(receiveAndShadeWriteQueue.hitIDs, traceAndShadeReadQueue.hitIDs);
-    }
-    void RayQueue::swapAfterShade()
-    {
-      if (FromEnv::logQueues)
-        printf("#bn(%i): ## ray queue swap after cycle (after shade)\n",
-               device->globalRank());
-      std::swap(receiveAndShadeWriteQueue.rays, traceAndShadeReadQueue.rays);
-      std::swap(receiveAndShadeWriteQueue.states, traceAndShadeReadQueue.states);
-      std::swap(receiveAndShadeWriteQueue.hitIDs, traceAndShadeReadQueue.hitIDs);
-    }
-  
-    void RayQueue::resize(int newSize)
-    {
-      if (newSize <= size) return;
-    
-      SetActiveGPU forDuration(device);
-      auto rtc = device->rtc;
-      traceAndShadeReadQueue.free(rtc);
-      receiveAndShadeWriteQueue.free(rtc);
-
-      // if (traceAndShadeReadQueue.rays) 
-      //   rtc->freeMem(traceAndShadeReadQueue);
-      // if (receiveAndShadeWriteQueue)
-      //   rtc->freeMem(receiveAndShadeWriteQueue);
-
-      if (!_d_nextWritePos) 
-        _d_nextWritePos = (int*)rtc->allocMem(sizeof(int)); 
-
-      // traceAndShadeReadQueue = (Ray*)rtc->allocMem(newSize*sizeof(Ray));
-      // receiveAndShadeWriteQueue = (Ray*)rtc->allocMem(newSize*sizeof(Ray));
-      traceAndShadeReadQueue.alloc(rtc,newSize);
-      receiveAndShadeWriteQueue.alloc(rtc,newSize);
-        
-      size = newSize;
-
-      resetWriteQueue();
+      return std::min(size-numActive,
+                      (size-sumWeights)
+                      / weightOfStraightRay(canBlend
+                                            ? maxTransparencySteps : 0));
     }
     
   }
 }
-
-    

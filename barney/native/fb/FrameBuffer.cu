@@ -6,7 +6,6 @@
 #include "native/common/math.h"
 #include "native/common/Data.h"
 #include "native/fb/FrameBuffer.h"
-#include "native/FromEnv.h"
 // #if BARNEY_HAVE_OIDN
 // # include <OpenImageDenoise/oidn.h>
 // #endif
@@ -19,11 +18,6 @@ namespace BARNEY_NS {
       : Object(context->devices[0]),
         isOwner(isOwner)
     {
-      if (FromEnv::explicitlyDisabled("denoise")) {
-        if (context->myRank() == 0)
-          std::cout << "#bn: denoising explicitly disabled in env-config." << std::endl;
-        enableDenoising = false;
-      }
       tiledFBs.resize(context->devices.size());
       for (auto device : context->devices) {
         tiledFBs[device->deviceIdx]
@@ -48,12 +42,25 @@ namespace BARNEY_NS {
     
     bool FrameBuffer::needHitIDs() const
     {
-      return channels & (BN_FB_PRIMID|BN_FB_INSTID|BN_FB_OBJID|BN_FB_MOTION);
+      return channels & (BN_FB_PRIMID|BN_FB_INSTID|BN_FB_OBJID);
     }
 
-    bool FrameBuffer::needDepth() const
+    bool FrameBuffer::needMotion() const
     {
-      return channels & BN_FB_DEPTH;
+      return channels & BN_FB_MOTION;
+    }
+
+    void FrameBuffer::clearAccumTiles()
+    {
+      for (auto device : context->devices) {
+        TiledFB *tiledFB = getFor(device);
+        if (!tiledFB->accumTiles) continue;
+        SetActiveGPU forDuration(device);
+        device->rtc->memsetAsync(tiledFB->accumTiles,0,
+                                 tiledFB->numActiveTilesThisGPU
+                                 *sizeof(AccumTile));
+        device->rtc->sync();
+      }
     }
 
     bool FrameBuffer::set1i(const std::string &member, const int &value)

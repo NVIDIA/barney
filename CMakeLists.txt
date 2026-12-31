@@ -13,10 +13,39 @@ option(BARNEY_BACKEND_OPTIX  "Build OptiX Backend"         ON)
 option(BARNEY_BACKEND_HIP    "Build HIP Backend"           OFF)
 option(BARNEY_BACKEND_HIPRT  "Build HIPRT Backend"         OFF)
 option(BARNEY_MPI            "Enable MPI Support"          OFF)
+option(BARNEY_TEST_GALAXY    "Enable experimental 'Galaxy' global trace (MPI, CUDA backend only)" OFF)
 # by default the CPU backend builds embree from submodules/embree
 # (statically, in its own namespace); this uses an installed embree
 # (>= 4.4) instead
 option(BARNEY_USE_SYSTEM_EMBREE "Use system embree for the CPU backend" OFF)
+
+# for surfaces with alphaMode 'blend': how many transparent surfaces a
+# directly visible ('straight visibility') path can pass through with
+# proper blending (shade the surface *and* continue the ray behind it)
+# before falling back to stochastically accepting/rejecting hits. Only
+# applies to the first sample of each pixel; all others are always
+# stochastic, because more samples then help more than blending. Each
+# step means that we can have fewer paths in flight at any one time (see
+# BARNEY_MAX_RAY_QUEUE_SIZE); 0 disables this, and makes all transparency
+# stochastic.
+set(BARNEY_MAX_TRANSPARENCY_STEPS 1 CACHE STRING
+  "Max number of blended transparent surfaces along directly visible paths (0 = all stochastic)")
+if (NOT BARNEY_MAX_TRANSPARENCY_STEPS MATCHES "^[0-9]+$")
+  message(FATAL_ERROR "BARNEY_MAX_TRANSPARENCY_STEPS must be a non-negative integer")
+endif()
+
+# max size of the ray queues, in rays; this is the total for all GPUs
+# that share the same island (ie, that together have one full copy of the
+# scene), each of which gets an equal share. Queues start with what the
+# first frame needs, and grow up to this size if later ones need more.
+# New primary rays get added in every wave, as far as that is possible
+# without this ever overflowing: smaller values need less memory (and
+# smaller messages), but more waves.
+set(BARNEY_MAX_RAY_QUEUE_SIZE 4194304 CACHE STRING
+  "Max number of rays in flight, for all GPUs in an island combined")
+if (NOT BARNEY_MAX_RAY_QUEUE_SIZE MATCHES "^[1-9][0-9]*$")
+  message(FATAL_ERROR "BARNEY_MAX_RAY_QUEUE_SIZE must be a positive integer")
+endif()
 
 option(BARNEY_BUILD_BSDF_TESTS "Build numerical packed BSDF quality tests" OFF)
 option(BARNEY_BUILD_TANGENT_TESTS "Build numerical tangent generation tests" OFF)
@@ -33,7 +62,7 @@ endif()
 # cmake project/output config
 # ------------------------------------------------------------------
 set(BARNEY_VERSION_MAJOR 1)
-set(BARNEY_VERSION_MINOR 5)
+set(BARNEY_VERSION_MINOR 6)
 set(BARNEY_VERSION_PATCH 0)
 set(BARNEY_VERSION ${BARNEY_VERSION_MAJOR}.${BARNEY_VERSION_MINOR}.${BARNEY_VERSION_PATCH})
 
@@ -207,6 +236,11 @@ if (BARNEY_MPI)
   endif()
 endif()
 
+if (BARNEY_TEST_GALAXY AND NOT BARNEY_MPI)
+  message(WARNING "#barney: BARNEY_TEST_GALAXY requires BARNEY_MPI; disabling galaxy")
+  set(BARNEY_TEST_GALAXY OFF)
+endif()
+
 
 # ==================================================================
 # actual build config
@@ -214,6 +248,11 @@ endif()
 
 add_library(barney_config INTERFACE)
 target_link_libraries(barney_config INTERFACE anari::helium)
+if (BARNEY_TEST_GALAXY)
+  # note: galaxy only gets enabled for the cuda backend, see
+  # BARNEY_GALAXY in barney-common.h
+  target_compile_definitions(barney_config INTERFACE BARNEY_TEST_GALAXY=1)
+endif()
 target_include_directories(barney_config INTERFACE
   $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}>
   $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/3rdParty/glm/include/>

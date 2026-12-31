@@ -95,6 +95,18 @@ namespace BARNEY_NS {
       }
     }
 
+    bool activateGPU(int gpuID)
+    {
+      // setting the device alone does not create a context in older
+      // versions of cuda, but allocating memory always does
+      void *mem = nullptr;
+      if (cudaSetDevice(gpuID) != cudaSuccess ||
+          cudaMalloc(&mem,1) != cudaSuccess)
+        return false;
+      cudaFree(mem);
+      return true;
+    }
+    
     SetActiveGPU::SetActiveGPU(int gpuID)
     {
       BARNEY_CUDA_CHECK(cudaGetDevice(&savedActiveDeviceID));

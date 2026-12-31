@@ -17,19 +17,16 @@ namespace BARNEY_NS {
     {
       struct PLD {
         struct Buffers {
-          RayOnly *raysOnly = 0;
-          HitOnly *hitsOnly = 0;
-          /*! hit IDs (and ID-pass depth) of the rays we traced (send)
-              or that peers traced for our rays (recv); only used if
-              trace was asked to produce hit IDs. note that
-              send.hitIDs is also what the local trace writes into */
+          /*! rays received from peers (recv only; we send our own
+              rays straight out of our ray queue) */
+          Ray *raysOnly = 0;
+          /*! hits of the rays we traced (send; trace writes these
+              directly), or that peers found for our rays (recv) */
+          Hits hitsOnly;
+          /*! hit IDs that go with these hits; only allocated once
+              trace first gets asked for those */
           HitIDs  *hitIDs   = 0;
         } send, recv;
-        Ray *stagedRayQueue = 0;
-        Ray *savedOriginalRayQueue;
-        HitIDs *savedOriginalHitIDs;
-        int  savedOriginalRayCount;
-        int currentSize = 0;
         struct {
           std::vector<int> rayCount;
           // std::vector<int> rayOffset;
@@ -42,6 +39,9 @@ namespace BARNEY_NS {
       std::vector<PLD> perLogical;
     
       MPIAll2all(MPIContext *context);
+      ~MPIAll2all() override;
+
+      void freeBuffers() override;
       void traceRays(const std::vector<World *> &worlds, uint32_t rngSeed, bool needHitIDs) override;
 
       // ====================== helper fcts ======================
@@ -64,18 +64,18 @@ namespace BARNEY_NS {
       void sendAndReceiveHits(bool needHitIDs);
 
       /*! helper for sendAndReceiveHits: exchanges one kind of
-          per-ray hit data (HitOnly, or HitIDs), using the given
-          send/recv buffers of each PLD */
-      template<typename T>
-      void exchangeHitData(T *PLD::Buffers::*buffer);
+          per-ray hit data (hits, or hit IDs) of given size.
+          getBuffer(buffers) returns where given send or recv buffers
+          have those */
+      template<typename GetBuffer>
+      void exchangeHitData(const GetBuffer &getBuffer, size_t bytesPerHit);
 
-      // step 5: merge all the received hits back with the rays that
-      // spawend them, and write them into local ray queue.
-      void mergeReceivedHitsWithOriginalRays(bool needHitIDs);
+      // step 5: reduce the hits we received to the closest ones, and
+      // tell shade where to find those (and the rays they belong to)
+      void reduceReceivedHits(bool needHitIDs);
 
-      // maintenance: make sure that our own queus are big enough for
-      // whatever ray queues barney local uses.
-      void ensureAllOurQueuesAreLargeEnough();
+      // make sure all buffers we need are allocated
+      void allocBuffers(bool needHitIDs);
       MPIContext *const context;
       // if set, we'll do all sends/recvs within a single mpi_all2all
       // call, instead of doing N indiviusal isends and N

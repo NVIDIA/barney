@@ -43,11 +43,42 @@ namespace BARNEY_NS {
           + hit_t * (vec3f)ti.getWorldRayDirection();
         return dot(vec3f(cp.x, cp.y, cp.z), hitPos) + cp.w < 0.f;
       }
+
+      /*! has to be called for every hit that gets written to the ray, to
+          also record that hit's IDs (if this ray needs them) */
+      static inline __rtc_device
+      void recordHitIDs(const OptixGlobals &globals,
+                        const MergedRay &ray,
+                        const rtc::TraceInterface &ti,
+                        int primID, int instID, int userID)
+      {
+        if (!globals.hitIDs || !ray.writesAuxChannels) return;
+        const int rayID
+          = ti.getLaunchIndex().x
+          + ti.getLaunchDims().x
+          * ti.getLaunchIndex().y;
+        HitIDs &out = globals.hitIDs[rayID];
+        out.primID = primID;
+        out.instID
+          = globals.world.instIDToUserInstID
+          ? globals.world.instIDToUserInstID[instID]
+          : instID;
+        out.objID  = userID;
+      }
 #endif
 
-      /*! the current ray queue for the traceRays() kernel */
+      /*! the rays for the traceRays() kernel to trace */
       Ray             *rays;
-      /*! info for primid/geomid/instid info; may be null if not required */
+      /*! the hits for these rays; trace writes the closest hit it
+          found into these */
+      Hits             hits;
+      /*! if true, trace starts every ray with no hit yet (and ignores
+          what's in hits[]); if false, trace starts from the hit
+          already in hits[], and only replaces it with a closer one
+          (this is what the ray-cycling methods use for all but the
+          first trace) */
+      int              initHits;
+      /*! IDs for each of the hits; null if no ray needs them */
       HitIDs          *hitIDs;
 
       /*! number of ryas in the queue */
@@ -59,6 +90,14 @@ namespace BARNEY_NS {
 
       /*! cutting plane (nx,ny,nz,d); disabled when w <= -1e28 */
       vec4f            cutPlane{0.f, 0.f, 0.f, -1e30f};
+
+#if BARNEY_RTC_CUDA
+      /*! which trace kernel(s) to use */
+      rtc::TraceMode   traceMode = rtc::TRACE_GENERAL;
+      /*! whether shadow rays can stop at the first hit they find,
+          rather than looking for the closest one */
+      int              shadowAnyHit = 0;
+#endif
     };
 
 #if BARNEY_DEVICE_PROGRAM

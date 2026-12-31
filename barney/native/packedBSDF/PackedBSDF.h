@@ -35,6 +35,8 @@ namespace BARNEY_NS {
           packedBSDF::HGPhase         hgPhase;
           packedBSDF::Lambertian      lambertian;
           packedBSDF::PhysicallyBased physicallyBased;
+          /*! for reading from and writing to Hits */
+          uint32_t                    words[16];
         };
       } data;
 

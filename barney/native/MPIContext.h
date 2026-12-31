@@ -44,9 +44,11 @@ namespace BARNEY_NS {
       // for debugging ...
       void barrier(bool warn=true) override;
 
-      /*! returns how many rays are active in all ray queues, across all
-        devices and, where applicable, across all ranks */
-      int numRaysActiveGlobally() override;
+      /*! max of given value across all (worker) ranks */
+      int maxAcrossAllRanks(int value) override;
+
+      /*! bitwise 'or' of given value across all (worker) ranks */
+      uint32_t orAcrossAllRanks(uint32_t value) override;
 
       int myRank() override { return world.rank; }
       int mySize() override { return world.size; }
@@ -65,6 +67,13 @@ namespace BARNEY_NS {
       int gpusPerWorker;
 
       int numWorkers() const { return workers.size; }
+
+#if BARNEY_GALAXY
+      /*! world bounds of every worker rank (indexed by rank in
+          'workers'), for the 'galaxy' global trace; re-exchanged in
+          render() whenever any rank's world changed */
+      std::vector<box3f> galaxyRankBounds;
+#endif
     
       Comm world;
       Comm workers;

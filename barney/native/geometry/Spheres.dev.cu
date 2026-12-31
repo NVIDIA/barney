@@ -42,7 +42,7 @@ namespace BARNEY_NS {
       void closestHit(rtc::TraceInterface &ti)
       {
 #if 0
-        auto &ray = *(Ray*)ti.getPRD();
+        auto &ray = *(MergedRay*)ti.getPRD();
         auto &self = *(Spheres::DD*)ti.getProgramData();
         const OptixGlobals &globals = OptixGlobals::get(ti);
         const World::DD &world = globals.world;
@@ -135,7 +135,7 @@ namespace BARNEY_NS {
         const int primID = ti.getPrimitiveIndex();//optixGetPrimitiveIndex();
         const auto &self = *(const Spheres::DD*)ti.getProgramData();
         // = owl::getProgramData<Spheres::DD>();
-        auto &ray = *(Ray*)ti.getPRD();//owl::getPRD<Ray>();
+        auto &ray = *(MergedRay*)ti.getPRD();//owl::getPRD<MergedRay>();
 #ifdef NDEBUG
         bool dbg = false;
 #else
@@ -150,6 +150,14 @@ namespace BARNEY_NS {
         const vec3f old_org  = ti.getObjectRayOrigin();
         // const vec3f dir  = optixGetObjectRayDirection();
         const vec3f dir  = ti.getObjectRayDirection();
+        /* a sphere is a _single_ transparent layer: if its front gets
+           rejected we never look at its back side, either. So a ray that
+           continues behind a transparent surface must not find the back
+           side of any sphere it already went into, or that sphere would
+           get blended twice */
+        if (ray.isTransparencyRay
+            && dot(old_org-center,old_org-center) < radius*radius)
+          return;
         vec3f org = old_org;
         float t_move = max(0.f,length(center - old_org)-3.f*radius);
         org = org + t_move * dir;
@@ -195,7 +203,7 @@ namespace BARNEY_NS {
         
         
 
-        // auto &ray = *(Ray*)ti.getPRD();
+        // auto &ray = *(MergedRay*)ti.getPRD();
         // auto &self = *(Spheres::DD*)ti.getProgramData();
         const OptixGlobals &globals = OptixGlobals::get(ti);
         const World::DD &world = globals.world;
@@ -249,7 +257,9 @@ namespace BARNEY_NS {
 
         const float coverage
           = material.coverage(hitData,world.samplers,dbg);
-        if (coverage < 1.f) {
+        if (coverage < minOpacity)
+          return;
+        if (coverage < 1.f && !ray.canReportTransparency) {
           vec2ui r = pcg(vec2ui(instID,primID));
           ray.rngSeed.seed(r.x,r.y);
           // ray.rngSeed.next(r.x);
@@ -274,35 +284,16 @@ namespace BARNEY_NS {
         }
 
           
-        material.setHit(ray,hitData,world.samplers,dbg);
+        material.setHit(ray,hitData,world.samplers,dbg,
+                        ray.canReportTransparency ? coverage : 1.f);
           
 
           
         // ------------------------------------------------------------------
         ti.reportIntersection(hit_t, 0);
         // const OptixGlobals &globals = OptixGlobals::get(ti);
-        if (globals.hitIDs) {
-          /* ID buffer rendering writes IDs no matter what transparency */
-          const World::DD &world = globals.world;
-          float depth  = hit_t;
-          int   instID = ti.getInstanceID();
-        
-          const int rayID
-            = ti.getLaunchIndex().x
-            + ti.getLaunchDims().x
-            * ti.getLaunchIndex().y;
-          if (depth < globals.hitIDs[rayID].depth) {
-            globals.hitIDs[rayID].primID = primID;
-            globals.hitIDs[rayID].instID
-              = world.instIDToUserInstID
-              ? world.instIDToUserInstID[instID]
-              : instID;
-            globals.hitIDs[rayID].objID  = self.userID;
-            globals.hitIDs[rayID].depth  = depth;
-          }
-        // ------------------------------------------------------------------
-
-        }
+        OptixGlobals::recordHitIDs(globals,ray,ti,
+                                   primID,instID,self.userID);
       }
 #endif
     };

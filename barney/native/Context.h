@@ -9,14 +9,13 @@
 #include <mutex>
 #include "native/WorkerTopo.h"
 #include "native/DeviceGroup.h"
+#include "native/render/Hits.h"
 
 #define BN_TRACK_LEAKS(a) /* nothing */
 
 namespace BARNEY_NS {
   namespace native {
   
-    enum { rayQueueSize = 4*1024*1024 };
-
     struct Geometry;
     struct SpatialField;
     struct Volume;
@@ -76,6 +75,8 @@ namespace BARNEY_NS {
     //   std::shared_ptr<MaterialRegistry> materialRegistry = 0;
     // };
 
+    struct Ray;
+    struct HitIDs;
     struct GlobalTraceImpl;
 
     struct Context
@@ -164,19 +165,37 @@ namespace BARNEY_NS {
       // for debugging ...
       virtual void barrier(bool warn=true) {}
     
-      /*! generate a new wave-front of rays */
-      void generateRays(Camera *camera,
+      /*! have every device add as many of its remaining primary rays
+          to its emit queue as it can without risking any overflows.
+          numGenerated tracks (per local device) how many primary rays
+          have already been generated for this frame. Returns whether
+          any of the newly generated rays write aux channels */
+      bool generateRays(Camera *camera,
                         const std::vector<Renderer *> &renderers,
-                        FrameBuffer *fb);
+                        FrameBuffer *fb,
+                        std::vector<size_t> &numGenerated);
     
-      /*! have each *local* GPU trace its current wave-front of rays */
+      /*! what one (local) device is supposed to trace */
+      struct RaysToTrace {
+        Ray    *rays;
+        Hits    hits;
+        /*! null if hit IDs aren't required */
+        HitIDs *hitIDs;
+        int     numRays;
+      };
+      
+      /*! have each *local* GPU trace the given rays (one entry per
+          local device). if initHits is true every ray starts with no
+          hit; otherwise trace continues from the given hits (and only
+          replaces them with closer ones) */
       void traceRaysLocally(const std::vector<World *> &worlds,
+                            const std::vector<RaysToTrace> &raysToTrace,
                             uint32_t rngSeed,
-                            bool needHitIDs);
+                            bool initHits);
     
-      /*! trace all rays currently in a ray queue, including forwarding
-        if and where applicable, untile every ray in the ray queue as
-        found its intersection */
+      /*! trace all rays currently in the emit queues, including
+        forwarding if and where applicable, until every ray has found
+        its intersection */
       void traceRaysGlobally(const std::vector<World *> &worlds,
                              uint32_t rngSeed,
                              bool needHitIDs);
@@ -184,9 +203,7 @@ namespace BARNEY_NS {
       void shadeRaysLocally(const std::vector<Renderer *> &renderers,
                             const std::vector<World *> &worlds,
                             Camera      *camera,
-                            FrameBuffer *fb,
-                            int generation,
-                            uint32_t rngSeed);
+                            FrameBuffer *fb);
       void finalizeTiles(FrameBuffer *fb);
     
       void renderTiles(const std::vector<Renderer *> &renderers,
@@ -199,7 +216,17 @@ namespace BARNEY_NS {
                           Camera      *camera,
                           FrameBuffer *fb) = 0;
 
-      void ensureRayQueuesLargeEnoughFor(FrameBuffer *fb);
+      /*! make sure that every device's ray queue is large enough for
+          the given frame; or, if that is less, this device's share of
+          BARNEY_MAX_RAY_QUEUE_SIZE. Queues only ever grow. */
+      void allocRayQueues(const std::vector<Renderer *> &renderers,
+                          FrameBuffer *fb);
+
+      /*! max of given value across all (worker) ranks */
+      virtual int maxAcrossAllRanks(int value) = 0;
+
+      /*! bitwise 'or' of given value across all (worker) ranks */
+      virtual uint32_t orAcrossAllRanks(uint32_t value) = 0;
 
       /*! helper function to print a warning when app tries to create an
         object of certain kind and type that barney does not
@@ -208,21 +235,6 @@ namespace BARNEY_NS {
       //                              const std::string &type);
       // DevGroup::SP getDevices(int slot);
 
-      /*! returns how many rays are active in all ray queues, across all
-        devices and, where applicable, across all ranks. We use this to
-        compute how many rays are active globally, which in turn we need
-        to determine if at least one gpu on any rank still has some
-        active rays that need to bounced (even if we locally do not) */
-      int numRaysActiveLocally();
-    
-      /*! returns how many rays are active in all ray queues, across all
-        devices and, where applicable, across all ranks. We use this to
-        decide whether we can terminate a frame, or need more bounces - we
-        may actually need to enter another bounce even if *we* do not have
-        any rays */
-      virtual int numRaysActiveGlobally() = 0;
-    
-    
       // int contextSize() const;
 
       // const bool isActiveWorker;
@@ -273,6 +285,13 @@ namespace BARNEY_NS {
       std::map<Object *,Object::SP> hostOwnedHandles;
     };
 
+    /*! traces all rays in all devices' emit queues against the data on
+        all devices of the respective island. After that every device's
+        RayQueue::traced has to point to those rays and their (closest)
+        hits - and, if requested, hit IDs - and the emit queue has to be
+        available for shade to write new rays to.
+
+        With MPI needHitIDs has to be the same on all ranks. */
     struct GlobalTraceImpl {
       GlobalTraceImpl(Context *context)
         : context(context)
@@ -282,9 +301,21 @@ namespace BARNEY_NS {
       virtual void traceRays(const std::vector<World *> &worlds,
                              uint32_t rngSeed,
                              bool needHitIDs) = 0;
-      // virtual int maxRaysWeCanHandle() = 0;
+      /*! free all buffers whose size depends on that of the ray queues;
+          called before those get resized */
+      virtual void freeBuffers() = 0;
+
+      /*! set which HitFeatures hits need to have; that has to be the
+          same on all ranks. All arrays of hits use that layout, so if
+          it changes this frees all buffers. */
+      void setHitFeatures(uint32_t features);
+
+      /*! allocate an array of hits with the current features */
+      Hits allocHits(Device *device, size_t count) const;
+      static void freeHits(Device *device, Hits &hits);
     
       Context *const context;
+      uint32_t hitFeatures = 0;
     };
 
   

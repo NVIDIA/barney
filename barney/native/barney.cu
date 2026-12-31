@@ -791,7 +791,6 @@ namespace BARNEY_NS {
     }
     if (context->myRank() == 0 && FromEnv::logQueues) 
       std::cout << "============================================ new frame\n";
-    context->ensureRayQueuesLargeEnoughFor(fb);
     context->render(renderers,worlds,camera,fb);
   }
 

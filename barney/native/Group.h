@@ -63,6 +63,13 @@ namespace BARNEY_NS {
           volumes during build(); the world instantiates these with
           the respective instance transforms */
       std::vector<WholeWaveIntersectKernel::SP> generatedWholeWaveKernels;
+#if BARNEY_GALAXY
+      /*! (object-space) bounds of everything in this group, as
+          computed (from the groups' bvhs) during build(); for the
+          'galaxy' global trace. whole-wave kernels are not (yet)
+          included */
+      box3f bounds;
+#endif
 //       };
 //       PLD *getPLD(Device *device);
     

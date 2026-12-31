@@ -15,45 +15,27 @@ namespace BARNEY_NS {
         assert(gd.worker == 0);
     }
 
-    bool RQSLocal::forwardRays(bool needHitIDs)
+    void RQSLocal::forwardRays(bool needHitIDs)
     {
-      const int numSlots = context->topo->islandSize();
-      if (numSlots == 1) {
-        // do NOT copy or swap. rays are in trace queue, which is also
-        // the shade read queue, so nothing to do.
-        //
-        // no more trace rounds required: return false
-        return false;
-      }
-    
-      const int numDevices = (int)context->devices.size();
-      std::vector<int> numCopied(numDevices);
       for (auto device : context->devices) {
-        const PLD &pld = *getPLD(device);
-        // int devID = device->contextRank();
         SetActiveGPU forDuration(device);
-        // auto &rqs = device->rqs;
-        int nextID = pld.recvPartner->local;//rqs.recvWorkerLocal;
-        auto nextDev = context->devices[nextID];
+        const PLD &src = *getPLD(device);
+        auto dstDevice = context->devices[src.sendPartner->local];
+        PLD &dst = *getPLD(dstDevice);
+        const int count = src.numRays;
 
-        int count = device->rayQueue->numActive;
-        numCopied[nextID] = count;
-        auto &src = device->rayQueue->traceAndShadeReadQueue;
-        auto &dst = nextDev->rayQueue->receiveAndShadeWriteQueue;
-        device->rtc->copyAsync(dst.rays,src.rays,count*sizeof(Ray));
+        dst.numRecv = count;
+        device->rtc->copyAsync(dstDevice->rayQueue->emitRays,
+                               src.rays,count*sizeof(Ray));
+        device->rtc->copyAsync(dst.recvHits.data,src.hits.data,
+                               size_t(count)*src.hits.stride);
         if (needHitIDs)
-          device->rtc->copyAsync(dst.hitIDs,src.hitIDs,count*sizeof(*dst.hitIDs));
+          device->rtc->copyAsync(dst.recvHitIDs,src.hitIDs,
+                                 count*sizeof(HitIDs));
       }
 
-      for (auto device : context->devices) {
-        int devID = device->deviceIdx;
+      for (auto device : context->devices)
         device->sync();
-        device->rayQueue->swapAfterCycle(numTimesForwarded % numSlots, numSlots);
-        device->rayQueue->numActive = numCopied[devID];
-      }
-    
-      ++numTimesForwarded;
-      return (numTimesForwarded % numSlots) != 0;
     }
   
   }

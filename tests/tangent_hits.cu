@@ -6,7 +6,7 @@
 namespace tangent_test {
 // Compile with the backend language so host-side half decoding uses the same
 // representation as the device rather than requiring CPU Float16 symbols.
-vec3f mappedNormal(const Ray &hit, bool clearcoat)
+vec3f mappedNormal(const Hit &hit, bool clearcoat)
 {
   require(hit.bsdfType == PackedBSDF::TYPE_PhysicallyBased,"expected PBR hit");
   return clearcoat ? vec3f(hit.hitBSDF.physicallyBased.clearcoatNormal)

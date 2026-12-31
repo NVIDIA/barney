@@ -42,6 +42,23 @@ namespace BARNEY_NS {
       dd.anariPBR.iridescenceIor = iridescenceIor.getDD();
       dd.anariPBR.iridescenceThickness = iridescenceThickness.getDD();
 
+      /* for each optional part of the hits: whether the parameter that
+         switches that on is anything other than its (constant)
+         default */
+      hitFeatures = 0;
+      if (!normal.isConstantColor(vec3f(0.f)))
+        hitFeatures |= HIT_HAS_MAPPED_NORMAL;
+      if (!transmission.isConstantScalar(0.f))
+        hitFeatures |= HIT_HAS_TRANSMISSION;
+      if (!clearcoat.isConstantScalar(0.f))
+        hitFeatures |= HIT_HAS_CLEARCOAT;
+      if (!sheenColor.isConstantColor(vec3f(0.f)))
+        hitFeatures |= HIT_HAS_SHEEN;
+      if (!iridescence.isConstantScalar(0.f))
+        hitFeatures |= HIT_HAS_IRIDESCENCE;
+      if (!emission.isConstantColor(vec3f(0.f)))
+        hitFeatures |= HIT_HAS_EMISSION;
+
       return dd;
     }
     

@@ -46,11 +46,11 @@ namespace BARNEY_NS {
       /*! whether any of the primID/instID/objID (or motion) channels
           are requested */
       bool needHitIDs() const;
-      /*! whether the depth channel is requested. note that the
-          (non-stochastic) depth value gets computed by the ID pass
-          during trace, so this also requires the trace kernel to
-          write to the ray queue's hitIDs buffer */
-      bool needDepth() const;
+      /*! whether the motion vector channel is requested */
+      bool needMotion() const;
+
+      /*! reset all accumulated colors, etc, to zero */
+      void clearAccumTiles();
 
       void finalizeTiles();
       void finalizeFrame();
