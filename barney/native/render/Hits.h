@@ -60,7 +60,7 @@ namespace BARNEY_NS {
       inline __rtc_both Hits operator+(size_t ofs) const
       { return { data+ofs*stride, features, stride }; }
 
-      inline __rtc_both operator bool() const { return data != nullptr; }
+      inline __rtc_both explicit operator bool() const { return data != nullptr; }
 
 #if RTC_DEVICE_CODE
       inline __rtc_device float getDistance(size_t i) const;
