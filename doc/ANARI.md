@@ -125,12 +125,10 @@ transparent at that point.
 - `float3 radiance [][]`: 2D Array of radiance values. The
   `radiance[0][0]` value will appear in the *lower left* of the map.
 - `bool visible = true`: Whether primary (camera) rays see the env
-  map. If the renderer's `background` (color or image) is set, primary
-  rays that miss all geometry always see that `background`, no matter
-  what `visible` is. If `background` is not set they see the env map if
-  `visible` is true, and the default background (black) if not. In all
-  cases the env map illuminates the scene, and shows up in reflections
-  and refractions.
+  map. If true, primary rays that miss all geometry see the env map, no
+  matter what the renderer's `background` is; if false, they see that
+  `background` (color or image). In both cases the env map illuminates
+  the scene, and shows up in reflections and refractions.
 
 
 

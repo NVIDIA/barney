@@ -215,12 +215,11 @@ inline __rtc_device void bounce(const World::DD &world,
   }
   if (missed) {
     // Only directly visible paths (ie, primary rays, and what continues
-    // straight behind transparent surfaces) ever see the background, and an
-    // explicitly specified one takes precedence over the env map.
+    // straight behind transparent surfaces) ever see the background, and
+    // only if there is no env map that is visible.
     fragment
       = ray.isStraight
       ? state.throughput * (world.envMapLight.texture && world.envMapLight.visible
-         && !renderer.bgSpecified
          ? radianceFromEnv(world, renderer, ray)
          : state.miss.color)
       : state.throughput * radianceFromEnv(world, renderer, ray)

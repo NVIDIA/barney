@@ -26,7 +26,6 @@ namespace BARNEY_NS {
       ambientRadiance    = staged.ambientRadiance;
       pathsPerPixel      = staged.pathsPerPixel;
       bgTexture          = staged.bgTexture;
-      bgSpecified        = staged.bgSpecified;
       cutPlane           = staged.cutPlane;
       maxVolumeBounces   = staged.maxVolumeBounces;
       volumeMultiScatter = staged.volumeMultiScatter;
@@ -62,10 +61,6 @@ namespace BARNEY_NS {
         return true;
       if (member == "pathsPerPixel") {
         staged.pathsPerPixel = value;
-        return true;
-      }
-      if (member == "bgSpecified") {
-        staged.bgSpecified = (value != 0);
         return true;
       }
       if (member == "crosshairs") {
@@ -109,7 +104,6 @@ namespace BARNEY_NS {
       dd.bgTexture
         = bgTexture ? bgTexture->getTextureObject()
         : 0;
-      dd.bgSpecified = bgSpecified;
       dd.ambientRadiance = ambientRadiance;
       dd.pathsPerPixel = pathsPerPixel;
       dd.cutPlane = cutPlane;

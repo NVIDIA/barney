@@ -52,7 +52,11 @@ namespace BARNEY_NS {
         : (state.throughput.x
            * (ray.hadHit()
               ? opacity
-              : /* if not hit, alpha comes from background*/state.miss.alpha));
+              : /* if not hit, alpha comes from what is behind: either a
+                   visible env map (always opaque), or the background */
+              (world.envMapLight.texture && world.envMapLight.visible)
+              ? 1.f
+              : state.miss.alpha));
       const float incomingZ = ray.tMax;
       /* this gets written into the normal buffer, so make sure it's
          initialized even if there is no hit */

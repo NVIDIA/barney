@@ -31,8 +31,6 @@ namespace BARNEY_NS {
       m_background = getParam<math::float4>("background", math::float4(0, 0, 0, 1));
       m_backgroundImage
         = getParamObject<Array2D>("background");
-      m_backgroundSpecified
-        = m_backgroundImage || hasParam("background", ANARI_FLOAT32_VEC4);
       m_cutPlane
         = getParam<math::float4> ("cutPlane", math::float4(0, 0, 0, 0));
 
@@ -48,7 +46,6 @@ namespace BARNEY_NS {
     void Renderer::finalize()
     {
       bnSetVec(barneyRenderer, "bgColor", m_background);
-      bnSet1i(barneyRenderer, "bgSpecified", (int)m_backgroundSpecified);
       bnSet1i(barneyRenderer, "crosshairs", (int)m_crosshairs);
       bnSet1i(barneyRenderer, "pathsPerPixel", (int)m_pixelSamples);
       bnSet1f(barneyRenderer, "ambientRadiance", m_ambientRadiance);

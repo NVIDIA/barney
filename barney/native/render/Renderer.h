@@ -20,9 +20,6 @@ namespace BARNEY_NS {
       struct DD {
         vec4f              bgColor;
         rtc::TextureObject bgTexture;
-        /*! whether the app explicitly specified a background; if so,
-          primary rays that miss see that, even if there is an env map */
-        bool               bgSpecified;
         float              ambientRadiance;
         int                pathsPerPixel;
         vec4f              cutPlane;
@@ -52,7 +49,6 @@ namespace BARNEY_NS {
         vec4f       bgColor;
         vec4f       cutPlane;
         Texture::SP bgTexture;
-        bool        bgSpecified = false;
         int         pathsPerPixel;
         float       ambientRadiance;
         int         crosshairs;
@@ -62,7 +58,6 @@ namespace BARNEY_NS {
       } staged;
       vec4f       bgColor         = vec4f(0,0,0,1.f);
       Texture::SP bgTexture       = 0;
-      bool        bgSpecified     = false;
       int         pathsPerPixel   = 1;
       float       ambientRadiance = 1.f;
       int         crosshairs      = 0;
